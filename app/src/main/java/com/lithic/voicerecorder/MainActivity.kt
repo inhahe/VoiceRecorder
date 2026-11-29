@@ -1,6 +1,7 @@
 package com.lithic.voicerecorder
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -118,9 +119,7 @@ class MainActivity : AppCompatActivity() {
         binding.openAppInfoButton.setOnClickListener {
             startActivity(PermissionUtil.appDetailsIntent(this))
         }
-        binding.openStorageAccessButton.setOnClickListener {
-            allFilesAccessLauncher.launch(PermissionUtil.allFilesAccessIntent(this))
-        }
+        binding.openStorageAccessButton.setOnClickListener { openAllFilesAccess() }
         binding.inputRow.setOnClickListener { showInputPicker() }
         setupGainControl()
 
@@ -442,7 +441,15 @@ class MainActivity : AppCompatActivity() {
 
     // --- first-run / permission flow -----------------------------------------
 
+    /**
+     * Whether the first-run flow has begun on this screen. It goes on through its own dialogs and
+     * results; the resume each permission result brings must not start it again on top.
+     */
+    private var welcomeShown = false
+
     private fun showWelcome() {
+        if (welcomeShown) return
+        welcomeShown = true
         AlertDialog.Builder(this)
             .setTitle(R.string.welcome_title)
             .setMessage(R.string.welcome_message)
@@ -466,14 +473,21 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle(R.string.all_files_title)
                 .setMessage(R.string.all_files_message)
-                .setPositiveButton(R.string.open_settings) { _, _ ->
-                    allFilesAccessLauncher.launch(PermissionUtil.allFilesAccessIntent(this))
-                }
+                .setPositiveButton(R.string.open_settings) { _, _ -> openAllFilesAccess() }
                 .setNegativeButton(R.string.later, null)
                 .show()
             return
         }
         maybeAskForDirectory()
+    }
+
+    /** The "All files access" screen, or App info where a build has none (some TVs and cars). */
+    private fun openAllFilesAccess() {
+        try {
+            allFilesAccessLauncher.launch(PermissionUtil.allFilesAccessIntent(this))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(PermissionUtil.appDetailsIntent(this))
+        }
     }
 
     private fun maybeAskForDirectory() {
