@@ -85,8 +85,15 @@ class WavPcmEncoder(
 
     override fun start() {
         val f = RandomAccessFile(outputFile, "rw")
-        f.setLength(0)
-        f.write(header(dataBytes = null))
+        try {
+            f.setLength(0)
+            f.write(header(dataBytes = null))
+        } catch (t: Throwable) {
+            // Made but not started: let go of it and take it away, not leave a stray file.
+            try { f.close() } catch (_: Throwable) {}
+            outputFile.delete()
+            throw t
+        }
         raf = f
     }
 

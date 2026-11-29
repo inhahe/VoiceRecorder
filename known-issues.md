@@ -348,3 +348,14 @@ and the app has no licenses screen. Every published APK, GitHub's and F-Droid's 
 such a copy. The fix: collect the Gradle dependencies' licenses with the AboutLibraries plugin
 (free software, no Google libraries) and show them on an "Open-source licenses" screen. Found
 by the code review of the F-Droid preparation, 2026-10-29.
+
+## WAV past 4 GiB: its sizes wrap
+`WavPcmEncoder.header()` writes the RIFF and data sizes as 32 bits (`(dataBytes + 36).toInt()`),
+as RIFF has them, so a take past 4 GiB (6 h 12 min at 48 kHz stereo 16-bit, 3 h 6 min at 96 kHz)
+gets sizes that have wrapped: most tools then read only what is past the last 4 GiB. On a FAT32
+card the write fails at 4 GiB instead, ending the take. Two fixes, and the choice between them is
+the user's: **RF64** (one file: a `JUNK` chunk reserved after the header is turned into a `ds64`
+chunk holding 64-bit sizes when a take passes 4 GiB; read by Audacity, ffmpeg, most DAWs, but not
+by everything, and FAT32 still stops at 4 GiB), or **parts** (`<name>_part2.wav`, ..., as the video
+recorder's `WavTrack` does: every tool reads them, they need joining). Found by the review of the
+video recorder, whose copy of this writer had the same wrap.
