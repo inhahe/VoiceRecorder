@@ -1,7 +1,7 @@
 package com.lithic.voicerecorder
 
 import android.app.Dialog
-import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Environment
 import android.text.InputType
@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.graphics.ColorUtils
 import androidx.core.os.bundleOf
 import androidx.fragment.app.DialogFragment
 import java.io.File
@@ -37,17 +38,23 @@ class DirectoryPickerDialog : DialogFragment() {
     private lateinit var listContainer: LinearLayout
 
     /**
-     * The theme's own text colour for folder names. The dialog takes its host's theme, which may be
-     * dark (the system's dark mode, or a dark screen), and a fixed dark colour would vanish on it.
+     * Whether the dialog is dark: it takes its host's theme, which may be (the system's dark mode,
+     * or a dark screen), and the status colours, dark enough for a light dialog, would all but
+     * vanish on a dark one. Read off the theme's text colour, light on a dark dialog. (Folder names
+     * take that colour itself, in the row's layout.)
      */
-    private val nameColor: ColorStateList by lazy {
+    private val onDark: Boolean by lazy {
         val a = requireContext().obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary))
         try {
-            a.getColorStateList(0) ?: ColorStateList.valueOf(resources.getColor(R.color.normal_text, null))
+            ColorUtils.calculateLuminance(a.getColor(0, Color.BLACK)) > 0.5
         } finally {
             a.recycle()
         }
     }
+
+    private fun okColor() = resources.getColor(if (onDark) R.color.ok_green_on_dark else R.color.ok_green, null)
+
+    private fun warnColor() = resources.getColor(if (onDark) R.color.warn_red_on_dark else R.color.warn_red, null)
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         // Reopen where the user had browsed to if the dialog is being recreated.
@@ -150,12 +157,7 @@ class DirectoryPickerDialog : DialogFragment() {
         writableText.text = getString(
             if (writable) R.string.folder_writable else R.string.folder_readonly
         )
-        writableText.setTextColor(
-            resources.getColor(
-                if (writable) R.color.ok_green else R.color.warn_red,
-                null
-            )
-        )
+        writableText.setTextColor(if (writable) okColor() else warnColor())
 
         listContainer.removeAllViews()
 
@@ -185,8 +187,6 @@ class DirectoryPickerDialog : DialogFragment() {
             val canEnter = child.canRead() && child.canWrite()
             if (canEnter) {
                 lock.visibility = View.GONE
-                name.setTextColor(nameColor)
-                icon.setColorFilter(resources.getColor(R.color.folder_tint, null))
                 row.isEnabled = true
                 row.setOnClickListener {
                     current = child
@@ -195,6 +195,7 @@ class DirectoryPickerDialog : DialogFragment() {
             } else {
                 // Off-limits: still let the user peek in if readable, but flag it.
                 lock.visibility = View.VISIBLE
+                lock.setColorFilter(warnColor())
                 name.setTextColor(resources.getColor(R.color.dim_text, null))
                 icon.setColorFilter(resources.getColor(R.color.dim_text, null))
                 row.setOnClickListener {

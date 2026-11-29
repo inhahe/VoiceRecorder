@@ -1,0 +1,1 @@
+First run: the welcome no longer comes back on top of the next step, and "Open settings" falls back to App info instead of crashing on phones without the All files access screen.

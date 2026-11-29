@@ -57,6 +57,10 @@ object PermissionUtil {
     fun needsAllFilesAccessScreen(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()
 
+    /** The list of every app's "All files access" switch: where a build lacks the per-app screen. Null before API 30. */
+    fun allFilesAccessListIntent(): Intent? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Intent(AndroidSettings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION) else null
+
     fun allFilesAccessIntent(ctx: Context): Intent =
         Intent(AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
             data = Uri.parse("package:${ctx.packageName}")

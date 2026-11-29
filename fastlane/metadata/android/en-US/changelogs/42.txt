@@ -1,0 +1,1 @@
+Dark mode: the folder picker's folder names are readable again; they were drawn dark on the dark dialog.

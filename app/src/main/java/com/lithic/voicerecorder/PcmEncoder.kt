@@ -17,7 +17,10 @@ import java.nio.ByteOrder
  * these; that way every format shares the same capture path and can be tapped by the analyzer.
  */
 interface PcmEncoder {
-    /** Open the output file / codec. Throws on failure. */
+    /**
+     * Open the output file / codec. Throws on failure, having kept whatever it acquired, so that
+     * [abort] lets go of it (the caller's job).
+     */
     fun start()
 
     /** Encode/append one PCM buffer ([len] valid bytes). Called only from the capture thread. */
@@ -85,16 +88,9 @@ class WavPcmEncoder(
 
     override fun start() {
         val f = RandomAccessFile(outputFile, "rw")
-        try {
-            f.setLength(0)
-            f.write(header(dataBytes = null))
-        } catch (t: Throwable) {
-            // Made but not started: let go of it and take it away, not leave a stray file.
-            try { f.close() } catch (_: Throwable) {}
-            outputFile.delete()
-            throw t
-        }
         raf = f
+        f.setLength(0)
+        f.write(header(dataBytes = null))
     }
 
     override fun encode(data: ByteArray, len: Int) {
@@ -127,11 +123,14 @@ class WavPcmEncoder(
      * size fields are [UNKNOWN_SIZE]. The header is built in memory and written in one call, so it
      * is never left half-updated.
      */
-    private fun header(dataBytes: Long?): ByteArray {
+    internal fun header(dataBytes: Long?): ByteArray {
         val blockAlign = spec.channels * BITS_PER_SAMPLE / 8
+        // RIFF's sizes are 32-bit. Past that, "unknown" (read as "to the end of the file") keeps
+        // the whole take readable, where a wrapped size would cut it short.
+        val known = dataBytes?.takeIf { it + 36 <= 0xFFFFFFFFL }
         return ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray(Charsets.US_ASCII))
-            putInt(if (dataBytes == null) UNKNOWN_SIZE else (dataBytes + 36).toInt())
+            putInt(if (known == null) UNKNOWN_SIZE else (known + 36).toInt())
             put("WAVE".toByteArray(Charsets.US_ASCII))
             put("fmt ".toByteArray(Charsets.US_ASCII))
             putInt(16) // fmt chunk size
@@ -142,7 +141,7 @@ class WavPcmEncoder(
             putShort(blockAlign.toShort())
             putShort(BITS_PER_SAMPLE.toShort())
             put("data".toByteArray(Charsets.US_ASCII))
-            putInt(dataBytes?.toInt() ?: UNKNOWN_SIZE)
+            putInt(known?.toInt() ?: UNKNOWN_SIZE)
         }.array()
     }
 
@@ -193,9 +192,9 @@ class MediaCodecPcmEncoder(
             }
         }
         val c = createEncoderFor(format)
+        codec = c
         c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         c.start()
-        codec = c
         muxer = MediaMuxer(outputFile.absolutePath, muxerOutputFormat)
     }
 

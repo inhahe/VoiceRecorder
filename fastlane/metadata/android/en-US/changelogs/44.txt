@@ -1,0 +1,1 @@
+A WAV that can't be started (a full or removed card) no longer leaves a stray file behind.

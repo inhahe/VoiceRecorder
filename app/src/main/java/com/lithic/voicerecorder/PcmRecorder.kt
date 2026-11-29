@@ -101,6 +101,8 @@ class PcmRecorder(
         try {
             enc.start()
         } catch (t: Throwable) {
+            // Whatever it got as far as (a file, a codec, a muxer) goes with it.
+            try { enc.abort() } catch (_: Throwable) {}
             ar.release()
             audioRecord = null
             throw t

@@ -5,6 +5,9 @@
 
     <color name="ok_green">#2E7D32</color>
     <color name="warn_red">#C62828</color>
+    <!-- The same on a dark surface (a dark theme's dialog), where the above are too dark to read. -->
+    <color name="ok_green_on_dark">#81C784</color>
+    <color name="warn_red_on_dark">#EF9A9A</color>
     <color name="dim_text">#9E9E9E</color>
     <color name="normal_text">#212121</color>
     <color name="folder_tint">#FBC02D</color>

@@ -64,11 +64,17 @@ class MainActivity : AppCompatActivity() {
 
     private val requestRuntimePerms = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { afterRuntimePermissionResult() }
+    ) {
+        requesting = false
+        advanceSetup()
+    }
 
     private val allFilesAccessLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { refreshUi() }
+    ) {
+        refreshUi()
+        advanceSetup()
+    }
 
     // --- service binding ------------------------------------------------------
 
@@ -116,9 +122,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, RecordingsActivity::class.java))
         }
         binding.changeFolderButton.setOnClickListener { openDirectoryPicker() }
-        binding.openAppInfoButton.setOnClickListener {
-            startActivity(PermissionUtil.appDetailsIntent(this))
-        }
+        binding.openAppInfoButton.setOnClickListener { openAppInfo() }
         binding.openStorageAccessButton.setOnClickListener { openAllFilesAccess() }
         binding.inputRow.setOnClickListener { showInputPicker() }
         setupGainControl()
@@ -410,14 +414,14 @@ class MainActivity : AppCompatActivity() {
         bindService(Intent(this, RecordingService::class.java), connection, Context.BIND_AUTO_CREATE)
         audioManager().registerAudioDeviceCallback(deviceCallback, handler)
         handler.post(timerTick)
+        permissionsAsked = false
+        storageOffered = false
     }
 
     override fun onResume() {
         super.onResume()
-        if (!settings.firstRunComplete) {
-            showWelcome()
-        }
         refreshUi()
+        if (!settings.firstRunComplete) advanceSetup()
     }
 
     override fun onStop() {
@@ -439,75 +443,123 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    // --- first-run / permission flow -----------------------------------------
+    // --- setting up: first run and permissions --------------------------------
 
-    /**
-     * Whether the first-run flow has begun on this screen. It goes on through its own dialogs and
-     * results; the resume each permission result brings must not start it again on top.
-     */
+    /** Whether the welcome has been shown on this screen: the first run begins with it. */
     private var welcomeShown = false
 
-    private fun showWelcome() {
-        if (welcomeShown) return
-        welcomeShown = true
-        AlertDialog.Builder(this)
-            .setTitle(R.string.welcome_title)
-            .setMessage(R.string.welcome_message)
-            .setCancelable(false)
-            .setPositiveButton(R.string.grant_permissions) { _, _ -> requestNeededPermissions() }
-            .show()
-    }
+    /** Whether the permissions have been asked for since the screen last came into view. */
+    private var permissionsAsked = false
 
-    private fun requestNeededPermissions() {
-        val runtime = PermissionUtil.runtimePermissionsToRequest(this)
-        if (runtime.isNotEmpty()) {
-            requestRuntimePerms.launch(runtime)
-        } else {
-            afterRuntimePermissionResult()
-        }
-    }
+    /** Whether All files access has been offered since the screen last came into view. */
+    private var storageOffered = false
 
-    private fun afterRuntimePermissionResult() {
-        // On API 30+, storage is "All files access", granted via a Settings screen.
-        if (PermissionUtil.needsAllFilesAccessScreen()) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.all_files_title)
-                .setMessage(R.string.all_files_message)
-                .setPositiveButton(R.string.open_settings) { _, _ -> openAllFilesAccess() }
-                .setNegativeButton(R.string.later, null)
-                .show()
+    /** Whether a permission request is out: its result goes on with the setting up. */
+    private var requesting = false
+
+    /** The setting-up dialog showing, if one is. */
+    private var setupDialog: AlertDialog? = null
+
+    /**
+     * Takes the next step of setting the app up, if one is due and none is under way: the welcome
+     * (first run), the permissions, All files access (Android 11 and later), the save folder.
+     * Which step is next is read off what is missing, not remembered, so a step left half-done
+     * (Back, a settings screen that gives no result, the screen recreated) is taken up again,
+     * never lost or shown twice over. Permissions are asked for, and All files access offered,
+     * once each time the screen comes into view (or Record is pressed): Android denies a request
+     * by itself once the user has denied it for good, and the resume that brings must not ask
+     * again, for ever.
+     */
+    private fun advanceSetup() {
+        if (setupDialog?.isShowing == true || requesting) return
+        if (supportFragmentManager.findFragmentByTag(PICKER_TAG) != null) return
+        if (!settings.firstRunComplete && !welcomeShown) {
+            welcomeShown = true
+            showSetupDialog(
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.welcome_title)
+                    .setMessage(R.string.welcome_message)
+                    .setPositiveButton(R.string.grant_permissions) { _, _ -> setupDialog = null; advanceSetup() }
+            )
             return
         }
-        maybeAskForDirectory()
-    }
-
-    /** The "All files access" screen, or App info where a build has none (some TVs and cars). */
-    private fun openAllFilesAccess() {
-        try {
-            allFilesAccessLauncher.launch(PermissionUtil.allFilesAccessIntent(this))
-        } catch (_: ActivityNotFoundException) {
-            startActivity(PermissionUtil.appDetailsIntent(this))
+        val runtime = PermissionUtil.runtimePermissionsToRequest(this)
+        if (runtime.isNotEmpty()) {
+            if (permissionsAsked) return
+            permissionsAsked = true
+            requesting = true
+            requestRuntimePerms.launch(runtime)
+            return
+        }
+        // On API 30+, storage is "All files access", granted on a settings screen.
+        if (PermissionUtil.needsAllFilesAccessScreen()) {
+            if (storageOffered) return
+            storageOffered = true
+            showSetupDialog(
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.all_files_title)
+                    .setMessage(R.string.all_files_message)
+                    .setPositiveButton(R.string.open_settings) { _, _ -> setupDialog = null; openAllFilesAccess() }
+                    .setNegativeButton(R.string.later) { _, _ -> setupDialog = null }
+            )
+            return
+        }
+        if (settings.saveDirectory == null) {
+            showSetupDialog(
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.choose_save_folder_title)
+                    .setMessage(R.string.choose_save_folder_message)
+                    .setPositiveButton(R.string.choose_folder) { _, _ -> setupDialog = null; openDirectoryPicker() }
+                    .setNegativeButton(R.string.use_default) { _, _ ->
+                        setupDialog = null
+                        val dir = Settings.defaultSaveDirectory()
+                        dir.mkdirs()
+                        settings.saveDirectory = dir.absolutePath
+                        settings.firstRunComplete = true
+                        refreshUi()
+                    }
+                    .setCancelable(false)
+            )
+            return
+        }
+        if (!settings.firstRunComplete) {
+            settings.firstRunComplete = true
+            refreshUi()
         }
     }
 
-    private fun maybeAskForDirectory() {
-        if (settings.saveDirectory == null) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.choose_save_folder_title)
-                .setMessage(R.string.choose_save_folder_message)
-                .setPositiveButton(R.string.choose_folder) { _, _ -> openDirectoryPicker() }
-                .setNegativeButton(R.string.use_default) { _, _ ->
-                    val dir = Settings.defaultSaveDirectory()
-                    dir.mkdirs()
-                    settings.saveDirectory = dir.absolutePath
-                    settings.firstRunComplete = true
-                    refreshUi()
-                }
-                .setCancelable(false)
-                .show()
-        } else {
-            settings.firstRunComplete = true
-            refreshUi()
+    /** Shows a step's dialog; leaving it with Back ends the round, as Later does. */
+    private fun showSetupDialog(builder: AlertDialog.Builder) {
+        setupDialog = builder.setOnCancelListener { setupDialog = null }.show()
+    }
+
+    /** Whether something the app needs to record is missing: a permission, the folder. */
+    private fun setupMissing(): Boolean =
+        PermissionUtil.runtimePermissionsToRequest(this).isNotEmpty() ||
+            !PermissionUtil.hasStoragePermission(this) || settings.saveDirectory == null
+
+    /**
+     * This app's "All files access" switch. A build without that screen may still have the list of
+     * every app's switch; failing both, App info; failing even that (some TVs and cars), the user
+     * is told where to look.
+     */
+    private fun openAllFilesAccess() {
+        for (intent in listOfNotNull(PermissionUtil.allFilesAccessIntent(this), PermissionUtil.allFilesAccessListIntent())) {
+            try {
+                allFilesAccessLauncher.launch(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        openAppInfo()
+    }
+
+    /** App info for this app, or where to find it when the build has no such screen. */
+    private fun openAppInfo() {
+        try {
+            startActivity(PermissionUtil.appDetailsIntent(this))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_settings_screen, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -516,7 +568,7 @@ class MainActivity : AppCompatActivity() {
     /** The choice comes back through [onFolderChosen]; see the result listeners in onCreate. */
     private fun openDirectoryPicker() {
         DirectoryPickerDialog.new(settings.saveDirectory ?: Settings.defaultSaveDirectory().absolutePath)
-            .show(supportFragmentManager, "dir_picker")
+            .show(supportFragmentManager, PICKER_TAG)
     }
 
     private fun onFolderChosen(path: String) {
@@ -528,16 +580,11 @@ class MainActivity : AppCompatActivity() {
     // --- recording ------------------------------------------------------------
 
     private fun onRecordPressed() {
-        if (!PermissionUtil.hasMicPermission(this)) {
-            requestNeededPermissions()
-            return
-        }
-        if (!PermissionUtil.hasStoragePermission(this)) {
-            afterRuntimePermissionResult()
-            return
-        }
-        if (settings.saveDirectory == null) {
-            maybeAskForDirectory()
+        if (setupMissing()) {
+            // Asked for: whatever was answered before, the user wants to record now.
+            permissionsAsked = false
+            storageOffered = false
+            advanceSetup()
             return
         }
         if (service?.isRecording == true) return
@@ -729,3 +776,6 @@ class MainActivity : AppCompatActivity() {
         binding.timerText.text = RecordingFiles.clock(ms, padMinutes = true)
     }
 }
+
+/** The folder picker's fragment tag: while it shows, setting up waits for its answer. */
+private const val PICKER_TAG = "dir_picker"
