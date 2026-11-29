@@ -1,6 +1,7 @@
 package com.lithic.voicerecorder
 
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Environment
 import android.text.InputType
@@ -34,6 +35,19 @@ class DirectoryPickerDialog : DialogFragment() {
     private lateinit var pathText: TextView
     private lateinit var writableText: TextView
     private lateinit var listContainer: LinearLayout
+
+    /**
+     * The theme's own text colour for folder names. The dialog takes its host's theme, which may be
+     * dark (the system's dark mode, or a dark screen), and a fixed dark colour would vanish on it.
+     */
+    private val nameColor: ColorStateList by lazy {
+        val a = requireContext().obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary))
+        try {
+            a.getColorStateList(0) ?: ColorStateList.valueOf(resources.getColor(R.color.normal_text, null))
+        } finally {
+            a.recycle()
+        }
+    }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         // Reopen where the user had browsed to if the dialog is being recreated.
@@ -171,7 +185,7 @@ class DirectoryPickerDialog : DialogFragment() {
             val canEnter = child.canRead() && child.canWrite()
             if (canEnter) {
                 lock.visibility = View.GONE
-                name.setTextColor(resources.getColor(R.color.normal_text, null))
+                name.setTextColor(nameColor)
                 icon.setColorFilter(resources.getColor(R.color.folder_tint, null))
                 row.isEnabled = true
                 row.setOnClickListener {
