@@ -62,7 +62,32 @@ object RecordingFiles {
         if (name == file.name) return Rename.Unchanged
         val target = File(file.parentFile, name)
         if (target.exists() && !sameFile(file, target)) return Rename.Refused(Problem.EXISTS)
+        // Its parts go with it ([partsOf]): their new names must be free too.
+        for ((part, to) in partTargets(file, target)) {
+            if (to.exists() && !sameFile(part, to)) return Rename.Refused(Problem.EXISTS)
+        }
         return Rename.To(target)
+    }
+
+    /**
+     * The parts a take of [file] went on in on a card ([WavPartsEncoder]): `<name>_part2`,
+     * `_part3`, ..., in order, as far as they run unbroken.
+     */
+    fun partsOf(file: File): List<File> {
+        val dir = file.parentFile ?: return emptyList()
+        val parts = ArrayList<File>()
+        var n = 2
+        while (true) {
+            val part = File(dir, WavPartsEncoder.partBase(file.nameWithoutExtension, n, file.extension) + "." + file.extension)
+            if (!part.isFile) return parts
+            parts.add(part)
+            n++
+        }
+    }
+
+    /** Each of [file]'s parts ([partsOf]) and its name once [file] is renamed to [target]. */
+    fun partTargets(file: File, target: File): List<Pair<File, File>> = partsOf(file).mapIndexed { i, part ->
+        part to File(target.parentFile, WavPartsEncoder.partBase(target.nameWithoutExtension, i + 2, target.extension) + "." + target.extension)
     }
 
     private fun sameFile(a: File, b: File): Boolean = try {

@@ -1,0 +1,1 @@
+A WAV on an SD card goes on in a second file only if the card really can't hold a file of 4 GB (FAT32); exFAT cards, most cards over 32 GB, keep it one file. Renaming the first file renames its parts too.

@@ -321,13 +321,15 @@ class RecordingService : Service() {
             // After stop(), once capture has ended, so clipping right up to the end counts; and
             // before endRecording() drops the recorder.
             clips = recorder?.clips ?: ClipRecord.NONE
-            files = recorder?.files ?: listOfNotNull(currentFile)
+            files = recorder?.files.orEmpty()
             endRecording()
         }
-        // After an error the recorder keeps what it captured. The file is only gone when there
-        // was nothing to keep.
-        val saved = files.firstOrNull()?.takeIf { error == null || it.exists() }
-        val report = StopReport(saved, error, clips, parts = files.drop(1).filter { it.exists() })
+        // After an error the recorder keeps what it captured: the files are only gone when there
+        // was nothing to keep. What there is now, too, since an earlier part may have been
+        // renamed or deleted on the recordings screen during the take.
+        val kept = files.filter { it.exists() }
+        val report = StopReport(kept.firstOrNull(), error, clips, parts = kept.drop(1))
+        val saved = report.file
         val listener = onStopped
         if (listener != null) {
             listener(report)
@@ -337,18 +339,7 @@ class RecordingService : Service() {
         return saved
     }
 
-    /** Aborts recording and deletes the partial file. */
-    fun cancelRecording() {
-        if (!isRecording) return
-        try {
-            recorder?.cancel()
-        } catch (_: Throwable) {
-        } finally {
-            endRecording()
-        }
-    }
-
-    /** What [stopRecording] and [cancelRecording] both do once the recorder is finished with. */
+    /** What [stopRecording] does once the recorder is finished with. */
     private fun endRecording() {
         audioManager().unregisterAudioDeviceCallback(deviceCallback)
         recorder = null

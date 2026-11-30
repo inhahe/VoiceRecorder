@@ -398,15 +398,24 @@ audio could vanish over a read error in its last second.
   all but its last second. Every WAV starts with the `JUNK` chunk that holds `ds64`'s place (it
   must come first): readers that walk the chunks skip it, as the format asks; one that assumes
   the 44-byte layout of the simplest WAVs misreads the app's.
-- **On a card, a WAV goes on in parts.** A removable card may be FAT32 (Android can't say which
-  file system a card has), which holds no file of 4 GiB or more, so RF64 can't help there: a
-  WAV on one (`StorageUtil.onRemovableStorage`) is written by `WavPartsEncoder`, which finishes
-  the part at 4 GiB less its header, on a frame, and goes on in `<name>_part2.wav`, `_part3`,
-  ... (a name taken is passed over), each a whole WAV of its own. The service makes the part
-  being written the `activeFile` (the recordings screen leaves it alone, and the notification
-  names it); the list shows each part as a recording, and the message after the take names
-  them (`StopReport.parts`). A part that can't be made ends the take there, keeping what came
-  before. Elsewhere a WAV is one file, however long.
+- **On a FAT32 card, a WAV goes on in parts.** A removable card may be FAT32, which holds no
+  file of 4 GiB or more, so RF64 can't help there; but Android can't say which file system a card
+  has, and most cards over 32 GB are exFAT, which holds files of any size. So a WAV on a
+  removable card (`StorageUtil.onRemovableStorage`) is written by `WavPartsEncoder`, which, as
+  the first part is about to reach 4 GiB less its header, tries the card: it makes the file a
+  byte longer than FAT32 holds, for a moment (`WavPcmEncoder.canGrowPastFat32`). exFAT takes it,
+  and the take stays one file, RF64 past 4 GiB; FAT32 refuses, and the part ends there, on a
+  frame, and the take goes on in `<name>_part2.wav`, `_part3`, ... (a name taken is passed over,
+  and shortened if need be to fit the 255-byte limit: `partBase`), each a whole WAV of its own.
+  The full part is finished on a thread of its own, since its header and closing can wait on the
+  card and the microphone's buffer holds well under a second. The service makes the part being
+  written the `activeFile` (the recordings screen leaves it alone, and the notification names
+  it); the list shows each part as a recording; the message after the take names what is there
+  (`StopReport.parts`: an earlier part may have been renamed or deleted meanwhile). Renaming a
+  take renames its parts with it (`RecordingFiles.partsOf`, `partTargets`: refused if a part's
+  new name is taken), and a new take is never named beside an older take's parts
+  (`StorageUtil.uniqueTakeFile`). A part that can't be made or finished ends the take, keeping
+  what came before. Elsewhere a WAV is one file, however long.
 - **Cancel still discards.** `Recorder.cancel()` deletes by definition, and is only used when a
   recording fails to start.
 
@@ -544,9 +553,12 @@ per-format encoder mimes and the bytes/second estimate, and `PartialRecordingTes
 take that doesn't end cleanly leaves on disk (`endTake`, and the WAV header before and after
 `finish()`, and a take cut off past the RF64 point, put low for the test; `WavPcmEncoder` is plain
 `java.io`, so it runs there for real), `WavHeaderTest` for the header itself (RIFF, the edge, RF64
-and its `ds64`), `RecordingFilesTest` for the recordings list, the rename rules and a WAV's length
-(finished, cut off, claiming more than is there, RF64, a `ds64` size that can't be, a size left
-unknown past 4 GiB; the trash, and what it leaves alone), `PlayerControllerTest` for the player's rules over a fake output (a pause while it opens
+and its `ds64`), `WavPartsEncoderTest` for a WAV in parts (split on frames, each part whole,
+one file on a card that holds big files, a name taken, a part that can't be made, names that
+must fit, a full FAT32 part being RIFF under 4 GiB), `RecordingFilesTest` for the recordings
+list, the rename rules (a take's parts with it) and a WAV's length (finished, cut off, claiming
+more than is there, RF64, a `ds64` size that can't be, a size left unknown past 4 GiB; the
+trash, and what it leaves alone), `PlayerControllerTest` for the player's rules over a fake output (a pause while it opens
 keeping it from starting among them), `PlaybackMeterQueueTest` for the playback spectrum's timing,
 `Pcm16Test` for every PCM encoding the player's sink may be handed, and `OpenFileTest` for reads
 surviving an interrupt. The tests read a WAV header through `WavFields`, which walks its chunks

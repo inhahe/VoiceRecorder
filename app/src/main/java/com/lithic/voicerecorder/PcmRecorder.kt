@@ -60,16 +60,14 @@ class PcmRecorder(
 
     @Volatile override var onNewPart: ((File) -> Unit)? = null
 
-    /** The take's encoder, kept after [stop] for [files]. */
-    @Volatile private var takeEncoder: PcmEncoder? = null
-
-    override val files: List<File> get() = takeEncoder?.files ?: listOf(outputFile)
+    override val files: List<File> get() = encoder?.files ?: listOf(outputFile)
 
     @Volatile private var recording = false
     @Volatile private var paused = false
     private var worker: Thread? = null
     private var audioRecord: AudioRecord? = null
-    private var encoder: PcmEncoder? = null
+    /** The take's encoder, from [start]: kept after [stop], for [files]. */
+    @Volatile private var encoder: PcmEncoder? = null
     @Volatile private var failure: Throwable? = null
 
     private val channelMask = if (spec.channels >= 2) {
@@ -105,7 +103,7 @@ class PcmRecorder(
         audioRecord = ar
 
         val enc = PcmEncoderFactory.create(spec, outputFile) { part -> onNewPart?.invoke(part) }
-        takeEncoder = enc
+        encoder = enc
         try {
             enc.start()
         } catch (t: Throwable) {
@@ -115,7 +113,6 @@ class PcmRecorder(
             audioRecord = null
             throw t
         }
-        encoder = enc
 
         // Before the capture thread exists, so this is the only thread touching the analyzer.
         analyzer?.reset()
@@ -178,7 +175,6 @@ class PcmRecorder(
         worker?.join()
         worker = null
         releaseAudioRecord()
-        encoder = null
         analyzer?.reset()
         failure?.let { throw it }
     }
@@ -191,9 +187,7 @@ class PcmRecorder(
         releaseAudioRecord()
         // The worker has already finished the file on its way out; a cancel discards it anyway.
         try { encoder?.abort() } catch (_: Throwable) {}
-        encoder = null
         analyzer?.reset()
-        outputFile.delete()
         for (f in files) f.delete()
     }
 

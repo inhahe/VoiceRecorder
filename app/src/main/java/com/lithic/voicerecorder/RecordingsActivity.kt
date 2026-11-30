@@ -421,6 +421,13 @@ class RecordingsActivity : AppCompatActivity() {
                         } else if (RecordingFiles.rename(file, check.target)) {
                             player.renamed(file, check.target)
                             RecordingLengths.renamed(file, check.target)
+                            // Its parts go with it, so they keep its name: <new name>_part2, ...
+                            for ((part, to) in RecordingFiles.partTargets(file, check.target)) {
+                                if (part != RecordingService.activeFile && RecordingFiles.rename(part, to)) {
+                                    player.renamed(part, to)
+                                    RecordingLengths.renamed(part, to)
+                                }
+                            }
                             dialog.dismiss()
                             refresh()
                         } else {

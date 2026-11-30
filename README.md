@@ -62,8 +62,9 @@ built-in directory navigator.
   warning, by the app being killed or the phone dying, still opens in ffmpeg- and libsndfile-based
   players and editors. A WAV longer than 4 GB (six hours at 48 kHz stereo) is written as RF64, the
   long-file form of WAV that ffmpeg, Audacity and most editors read, even if it is cut off. On an
-  SD card, which may not hold a file of 4 GB, it goes on in `_part2.wav`, `_part3.wav`, ...
-  instead, each a whole WAV of its own.
+  SD card that can't hold a file of 4 GB (FAT32: the app tries, as the take reaches it), it goes
+  on in `_part2.wav`, `_part3.wav`, ... instead, each a whole WAV of its own; renaming the first
+  renames its parts with it.
 - **Sample-rate warning:** USB interfaces are often 48 kHz-only, so recording them at the app's
   44.1 kHz default costs a silent resample. The pre-record dialog reads what the input device
   actually supports and warns — *"USB Audio CODEC (USB) records at 48 kHz — tap to record at 48 kHz
@@ -108,7 +109,7 @@ built-in directory navigator.
   takes the sound (and says so if one has it when you press Play), and when headphones are
   unplugged; turning the phone doesn't interrupt it. The
   recording being made shows as "Recording…" and can't be played, renamed or deleted until it is
-  finished, and playing another one aloud meanwhile asks first unless headphones are plugged in,
+  finished (a long WAV on a card that went on in parts: the part being written), and playing another one aloud meanwhile asks first unless headphones are plugged in,
   since the microphone would record it into the take. A WAV cut off by the app being killed shows its real length and plays.
 - **Foreground service:** recording runs in a `microphone` foreground service with an ongoing
   notification, so it survives screen-off / backgrounding.
@@ -169,14 +170,14 @@ debugKeystore=D:/path/to/debug.keystore
 | `ExoOutput.kt` | The `AudioOutput` a phone uses: Media3's ExoPlayer, with its audio sink wrapped so each decoded buffer is queued for the spectrum, and the file read through the descriptor opened once. |
 | `PlaybackMeterQueue.kt` | The playback spectrum: decoded blocks queued by the time they start at, analysed once the output has reached them. |
 | `Pcm16.kt` | Decoded PCM of any encoding (8/16/24/32-bit, either byte order, float) as the 16-bit samples the spectrum takes. |
-| `RecordingFiles.kt` | Which files are recordings, the rename rules, Recently deleted (the trash), the length clock, a share's MIME type. |
+| `RecordingFiles.kt` | Which files are recordings, the rename rules (a take's parts renamed with it), Recently deleted (the trash), the length clock, a share's MIME type. |
 | `Views.kt` | Small view helpers shared by the screens (`setTextIfChanged`, for text set on a tick). |
 | `WavLayout.kt` | A WAV's length from its header, a cut-off one included. |
 | `RecordingService.kt` | Foreground (`microphone`) service that owns the active recorder + the live [`SpectrumAnalyzer`], and pauses the recording if its chosen input is unplugged. |
 | `Recorder.kt` | `Recorder` interface + `RecorderFactory`. |
 | `PcmRecorder.kt` | The single capture engine: one `AudioRecord` reads PCM and tees it to the encoder + analyzer. |
 | `CaptureLoop.kt` | The capture thread's loop (read, deliver, clear the meter when a pause is seen), apart from `AudioRecord` so it is tested on the JVM. |
-| `PcmEncoder.kt` | `PcmEncoder` sinks — `WavPcmEncoder` (RIFF/WAVE) and `MediaCodecPcmEncoder` (AAC-in-MP4, Opus-in-Ogg) — plus `endTake`, which finalises whatever a take captured, even after an error. |
+| `PcmEncoder.kt` | `PcmEncoder` sinks — `WavPcmEncoder` (RIFF/WAVE, RF64 past 4 GiB), `WavPartsEncoder` (every WAV: one file, or on a FAT32 card parts of under 4 GiB) and `MediaCodecPcmEncoder` (AAC-in-MP4, Opus-in-Ogg) — plus `endTake`, which finalises whatever a take captured, even after an error. |
 | `Gain.kt` | Software input gain: dB↔linear, in-place scaling of 16-bit PCM, clip counting (at the input and by the gain). |
 | `Clipping.kt` | `ClipCount` (one buffer's clipping, by kind), `ClipRecord` (a recording's totals, the hold behind the two CLIP lights, and where it clipped, for the message after it). |
 | `InputDevices.kt` | Capture-device enumeration, labelling, the reconnect-stable key the chosen input is persisted as, the missing-input rules (ask, never fall back; when to pause and resume), and the device-vs-requested sample-rate advice. |
@@ -187,7 +188,7 @@ debugKeystore=D:/path/to/debug.keystore
 | `AudioFormatSpec.kt` | Format enum (incl. each format's encoder mime) + resolved spec; candidate rate/bitrate lists, kHz labelling, rate snapping, bytes/second estimation. |
 | `SampleRateSupport.kt` | Probes which sample rates this device can actually record in each format — capture and encoder each get a veto. Cached per format+channels. |
 | `Settings.kt` | SharedPreferences-backed defaults, save dir, filename pattern, recent-filename MRU list. |
-| `StorageUtil.kt` | Free-space / available-recording-time helpers and unique-filename resolution. |
+| `StorageUtil.kt` | Free-space / available-recording-time helpers, unique-filename resolution (a new take never beside an older take's parts), and whether a folder is on a removable card. |
 | `PermissionUtil.kt` | Mic / notification / storage (incl. All-files-access) permission logic. |
 | `DirectoryPickerDialog.kt` | The custom folder navigator (browse, create, off-limits marking). |
 | `PreRecordDialog.kt` | Pre-recording dialog: filename (+ history dropdown & resolved-name preview) + format/rate/bitrate + storage estimate. |

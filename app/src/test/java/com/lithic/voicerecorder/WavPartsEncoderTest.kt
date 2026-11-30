@@ -3,11 +3,13 @@ package com.lithic.voicerecorder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /** A WAV that goes on in parts, as on a card that may be FAT32, with the parts made small. */
 class WavPartsEncoderTest {
@@ -27,12 +29,47 @@ class WavPartsEncoderTest {
         return bytes.copyOfRange(w.dataOffset, bytes.size)
     }
 
+    /** A real part, but one that answers [grows] for the card, counting the tries in [asked], and fails to finish with [finishError]. */
+    private class Part(
+        spec: AudioFormatSpec,
+        file: File,
+        private val grows: Boolean,
+        private val asked: IntArray,
+        private val finishError: Throwable? = null,
+    ) : WavPart {
+        private val real = WavPcmEncoder(spec, file)
+        override fun start() = real.start()
+        override fun write(data: ByteArray, offset: Int, length: Int) = real.write(data, offset, length)
+        override fun canGrowPastFat32(): Boolean {
+            asked[0]++
+            return grows
+        }
+        override fun finish() {
+            real.finish()
+            finishError?.let { throw it }
+        }
+        override fun abort() = real.abort()
+    }
+
+    /**
+     * Parts of [partBytes], on a card that is FAT32 unless it [grows] past that ([told] of each
+     * new part; [asked] counts the tries), made by [make].
+     */
+    private fun parts(
+        first: File,
+        partBytes: Long,
+        told: MutableList<File> = ArrayList(),
+        grows: Boolean = false,
+        asked: IntArray = IntArray(1),
+        make: (AudioFormatSpec, File) -> WavPart = { s, f -> Part(s, f, grows, asked) },
+    ) = WavPartsEncoder(spec, first, partBytes, { told.add(it) }, make)
+
     @Test
     fun aTakeLongerThanAPartGoesOnInTheNextAtAFrame() {
         val first = File(tmp.root, "Take.wav")
         val told = ArrayList<File>()
         // 1 000 bytes a part: 250 frames.
-        val enc = WavPartsEncoder(spec, first, partBytes = 1_002) { told.add(it) }
+        val enc = parts(first, partBytes = 1_002, told)
         enc.start()
         var at = 0
         for (n in listOf(100, 300, 7, 250)) { // 657 frames, in buffers across the splits
@@ -49,21 +86,37 @@ class WavPartsEncoderTest {
     }
 
     @Test
+    fun aCardThatHoldsBigFilesKeepsTheTakeInOne() {
+        // exFAT: the first part, about to be full, can grow past FAT32's limit. Asked once.
+        val first = File(tmp.root, "Long.wav")
+        val asked = IntArray(1)
+        val enc = parts(first, partBytes = 1_000, grows = true, asked = asked)
+        enc.start()
+        repeat(4) { enc.encode(sound(it * 200, 200), 800) } // 3 200 bytes: three parts' worth
+        enc.finish()
+        assertEquals(listOf(first), enc.files)
+        assertEquals(1, asked[0])
+        assertArrayEquals(sound(0, 800), samples(first))
+    }
+
+    @Test
     fun aTakeThatFitsIsOneFile() {
         val first = File(tmp.root, "Short.wav")
-        val enc = WavPartsEncoder(spec, first, partBytes = 1_000)
+        val asked = IntArray(1)
+        val enc = parts(first, partBytes = 1_000, asked = asked)
         enc.start()
         enc.encode(sound(0, 250), 1_000) // exactly full: nothing more, no second part
         enc.finish()
         assertEquals(listOf(first), enc.files)
         assertEquals(1_000, samples(first).size)
+        assertEquals(0, asked[0]) // the card is tried only when the take must go on past a part
     }
 
     @Test
     fun aNameAlreadyTakenIsPassedOver() {
         val first = File(tmp.root, "Take.wav")
         File(tmp.root, "Take_part2.wav").writeText("someone else's")
-        val enc = WavPartsEncoder(spec, first, partBytes = 400)
+        val enc = parts(first, partBytes = 400)
         enc.start()
         enc.encode(sound(0, 150), 600)
         enc.finish()
@@ -72,18 +125,73 @@ class WavPartsEncoderTest {
     }
 
     @Test
+    fun aPartThatCantBeMadeEndsTheTakeKeepingWhatCameBefore() {
+        val first = File(tmp.root, "Broken.wav")
+        val full = IOException("No space left on device")
+        val enc = parts(first, partBytes = 400, make = { s, f -> if (f == first) Part(s, f, false, IntArray(1)) else throw full })
+        enc.start()
+        val thrown = runCatching { enc.encode(sound(0, 150), 600) }.exceptionOrNull()
+        assertSame(full, thrown)
+        // As the capture thread ends a take that failed: what it got is finished, the error told.
+        assertSame(full, endTake(enc, thrown, capturedBytes = 600))
+        assertEquals(400, samples(first).size)
+        assertFalse(File(tmp.root, "Broken_part2.wav").exists())
+    }
+
+    @Test
+    fun aFullPartThatFailsToFinishFailsTheTake() {
+        // Finished on a thread of its own: what goes wrong there is still the take's.
+        val first = File(tmp.root, "Unfinished.wav")
+        val removed = IOException("the card was removed")
+        val enc = parts(first, partBytes = 400, make = { s, f -> Part(s, f, false, IntArray(1), finishError = removed.takeIf { f == first }) })
+        enc.start()
+        enc.encode(sound(0, 150), 600)
+        assertSame(removed, runCatching { enc.finish() }.exceptionOrNull())
+    }
+
+    @Test
+    fun aBufferOfPartFramesIsRefused() {
+        val enc = parts(File(tmp.root, "Odd.wav"), partBytes = 1_000)
+        enc.start()
+        assertTrue(runCatching { enc.encode(ByteArray(6), 6) }.isFailure)
+        enc.abort()
+    }
+
+    @Test
     fun aPartTooSmallForAFrameIsRefused() {
-        assertTrue(runCatching { WavPartsEncoder(spec, File(tmp.root, "x.wav"), partBytes = 3) }.isFailure)
+        assertTrue(runCatching { parts(File(tmp.root, "x.wav"), partBytes = 3) }.isFailure)
     }
 
     @Test
     fun abortTakesAwayEveryPart() {
         val first = File(tmp.root, "Gone.wav")
-        val enc = WavPartsEncoder(spec, first, partBytes = 400)
+        val enc = parts(first, partBytes = 400)
         enc.start()
         enc.encode(sound(0, 150), 600)
         enc.abort()
         assertTrue(enc.files.size == 2)
         assertFalse(enc.files.any { it.exists() })
+    }
+
+    @Test
+    fun aFullFat32PartIsAWholeRiffWavUnder4GiB() {
+        assertTrue(WavPcmEncoder.HEADER_BYTES + WavPartsEncoder.FAT32_PART_BYTES <= WavPcmEncoder.FAT32_MAX_FILE)
+        for (channels in listOf(1, 2)) {
+            val frame = WavPcmEncoder.frameBytes(channels)
+            val data = WavPartsEncoder.FAT32_PART_BYTES / frame * frame
+            assertEquals("RIFF", WavFields.read(WavPcmEncoder.header(48_000, channels, data)).form)
+        }
+    }
+
+    @Test
+    fun aPartsNameFitsWhereTheTakesDid() {
+        assertEquals("Take_part2", WavPartsEncoder.partBase("Take", 2, "wav"))
+        // A take named as long as a name may be: its parts' names are shortened to fit, with
+        // room for a "_2" should one be taken.
+        val long = "é".repeat(125) // 250 bytes: room for its own ".wav", not for "_part12" too
+        val part = WavPartsEncoder.partBase(long, 12, "wav")
+        assertTrue(part.endsWith("_part12"))
+        assertTrue((part + "_99.wav").toByteArray(Charsets.UTF_8).size <= WavPartsEncoder.MAX_NAME_BYTES)
+        assertTrue(part.startsWith("é".repeat(100)))
     }
 }

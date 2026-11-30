@@ -651,7 +651,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val outFile = StorageUtil.uniqueFile(dir, baseName, spec.format.extension)
+        val outFile = StorageUtil.uniqueTakeFile(dir, baseName, spec.format.extension)
 
         // Ensure the service is started (so it survives unbinding) before issuing the command.
         startService(Intent(this, RecordingService::class.java))

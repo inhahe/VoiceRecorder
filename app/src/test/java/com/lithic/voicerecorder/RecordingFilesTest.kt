@@ -283,4 +283,37 @@ class RecordingFilesTest {
         assertEquals("1:00:00", RecordingFiles.clock(3_600_000))
         assertEquals("0:00", RecordingFiles.clock(-5))
     }
+
+    // --- a take in parts ---------------------------------------------------------------------
+
+    @Test
+    fun a_takes_parts_are_those_named_for_it_in_an_unbroken_run() {
+        val take = file("Lecture.wav")
+        val p2 = file("Lecture_part2.wav")
+        val p3 = file("Lecture_part3.wav")
+        file("Lecture_part5.wav") // after a gap: not this take's
+        file("Lecture 2_part2.wav")
+        assertEquals(listOf(p2, p3), RecordingFiles.partsOf(take))
+        assertEquals(
+            listOf(p2 to File(tmp.root, "Physics_part2.wav"), p3 to File(tmp.root, "Physics_part3.wav")),
+            RecordingFiles.partTargets(take, File(tmp.root, "Physics.wav")),
+        )
+    }
+
+    @Test
+    fun a_rename_is_refused_if_a_part_could_not_follow() {
+        val take = file("Lecture.wav")
+        file("Lecture_part2.wav")
+        file("Physics_part2.wav") // someone else's
+        assertEquals(RecordingFiles.Rename.Refused(RecordingFiles.Problem.EXISTS), RecordingFiles.renameTarget(take, "Physics"))
+        assertEquals(RecordingFiles.Rename.To(File(tmp.root, "Maths.wav")), RecordingFiles.renameTarget(take, "Maths"))
+    }
+
+    @Test
+    fun a_new_take_is_never_named_beside_an_older_takes_parts() {
+        // Lecture.wav deleted, its part kept: the next "Lecture" must not look like its start.
+        file("Lecture_part2.wav")
+        assertEquals(File(tmp.root, "Lecture_2.wav"), StorageUtil.uniqueTakeFile(tmp.root, "Lecture", "wav"))
+        assertEquals(File(tmp.root, "Talk.wav"), StorageUtil.uniqueTakeFile(tmp.root, "Talk", "wav"))
+    }
 }
