@@ -226,7 +226,7 @@ class RecordingFilesTest {
     /** [f]'s header replaced by the app's RF64 one for [claimedBytes] of sound, the ds64 data size then set to [ds64Bytes]. */
     private fun asRf64(f: File, claimedBytes: Long, ds64Bytes: Long = claimedBytes) {
         val header = WavPcmEncoder(AudioFormatSpec(AudioFormat.WAV, 16000, 0, 1), f).header(claimedBytes)
-        java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(28, ds64Bytes)
+        WavFields.setDs64Data(header, ds64Bytes)
         RandomAccessFile(f, "rw").use { it.seek(0); it.write(header) }
     }
 

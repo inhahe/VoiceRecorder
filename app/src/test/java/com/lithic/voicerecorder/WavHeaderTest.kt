@@ -1,44 +1,29 @@
 package com.lithic.voicerecorder
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 class WavHeaderTest {
 
     private val wav = WavPcmEncoder(AudioFormatSpec(AudioFormat.WAV, 48_000, 192, 2), File("unused.wav"))
 
-    private class Header(val form: String, val riffSize: Long, val chunk: String, val dataSize: Long, val ds64Riff: Long, val ds64Data: Long, val ds64Frames: Long)
-
-    private fun read(dataBytes: Long?): Header {
+    /** The header for [dataBytes], as a reader finds it; the samples start right after it. */
+    private fun read(dataBytes: Long?): WavFields {
         val bytes = wav.header(dataBytes)
-        assertEquals(80, bytes.size)
-        val h = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals("WAVE", String(bytes, 8, 4, Charsets.US_ASCII))
-        assertEquals(28, h.getInt(16))
-        assertEquals("fmt ", String(bytes, 48, 4, Charsets.US_ASCII))
-        assertEquals("data", String(bytes, 72, 4, Charsets.US_ASCII))
-        return Header(
-            form = String(bytes, 0, 4, Charsets.US_ASCII),
-            riffSize = h.getInt(4).toLong() and 0xFFFFFFFFL,
-            chunk = String(bytes, 12, 4, Charsets.US_ASCII),
-            dataSize = h.getInt(76).toLong() and 0xFFFFFFFFL,
-            ds64Riff = h.getLong(20),
-            ds64Data = h.getLong(28),
-            ds64Frames = h.getLong(36),
-        )
+        assertEquals(WavPcmEncoder.HEADER_BYTES, bytes.size)
+        return WavFields.read(bytes).also { assertEquals(WavPcmEncoder.HEADER_BYTES, it.dataOffset) }
     }
 
     @Test
     fun aWavUpTo4GiBIsPlainRiffWithAJunkChunk() {
         val small = read(1_000L)
         assertEquals("RIFF", small.form)
-        assertEquals("JUNK", small.chunk)
+        assertEquals("JUNK", small.firstChunk)
         assertEquals(1_072L, small.riffSize)
         assertEquals(1_000L, small.dataSize)
-        assertEquals(0L, small.ds64Data) // the JUNK chunk is zeros
+        assertNull(small.ds64Data)
     }
 
     @Test
@@ -57,7 +42,7 @@ class WavHeaderTest {
         // Six and a half hours of 48 kHz stereo.
         val big = read(4_500_000_000L)
         assertEquals("RF64", big.form)
-        assertEquals("ds64", big.chunk)
+        assertEquals("ds64", big.firstChunk)
         assertEquals(0xFFFFFFFFL, big.riffSize)
         assertEquals(0xFFFFFFFFL, big.dataSize)
         assertEquals(4_500_000_072L, big.ds64Riff)
