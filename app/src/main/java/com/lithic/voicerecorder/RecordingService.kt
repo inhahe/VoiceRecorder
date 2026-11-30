@@ -133,9 +133,10 @@ class RecordingService : Service() {
     /**
      * How a recording ended: the file left on disk (null if there is none), the error message (null
      * on a clean stop), and how it clipped. File and error can both be set, because after a capture
-     * error the part recorded before it is kept.
+     * error the part recorded before it is kept. [parts] are the files a WAV on a card went on in
+     * after [file] (`<name>_part2.wav`, ...), in order.
      */
-    class StopReport(val file: File?, val error: String?, val clips: ClipRecord)
+    class StopReport(val file: File?, val error: String?, val clips: ClipRecord, val parts: List<File> = emptyList())
 
     /**
      * Set when a recording ends in an error while nothing is listening on [onStopped]. A capture
@@ -189,6 +190,12 @@ class RecordingService : Service() {
         // Capture that fails partway stops the recording here and now, keeping what it got. The
         // check skips a failure that a stop already in progress has dealt with.
         r.onCaptureFailed = { mainHandler.post { if (recorder === r) stopRecording() } }
+        // A WAV on a card goes on in a new part: that is the file the take writes now, which the
+        // recordings screen must leave alone, and the notification names.
+        r.onNewPart = { part ->
+            activeFile = part
+            mainHandler.post { if (recorder === r) updateNotification() }
+        }
 
         startForegroundWithNotification(outputFile.name)
         try {
@@ -303,9 +310,9 @@ class RecordingService : Service() {
      */
     fun stopRecording(): File? {
         if (!isRecording) return null
-        val file = currentFile
         var error: String? = null
         val clips: ClipRecord
+        val files: List<File>
         try {
             recorder?.stop()
         } catch (t: Throwable) {
@@ -314,12 +321,13 @@ class RecordingService : Service() {
             // After stop(), once capture has ended, so clipping right up to the end counts; and
             // before endRecording() drops the recorder.
             clips = recorder?.clips ?: ClipRecord.NONE
+            files = recorder?.files ?: listOfNotNull(currentFile)
             endRecording()
         }
         // After an error the recorder keeps what it captured. The file is only gone when there
         // was nothing to keep.
-        val saved = file?.takeIf { error == null || it.exists() }
-        val report = StopReport(saved, error, clips)
+        val saved = files.firstOrNull()?.takeIf { error == null || it.exists() }
+        val report = StopReport(saved, error, clips, parts = files.drop(1).filter { it.exists() })
         val listener = onStopped
         if (listener != null) {
             listener(report)

@@ -358,12 +358,3 @@ a file has no room for RF64's `ds64` chunk before its samples: making it whole m
 anew, the samples moved 36 bytes on. Open for a decision (asked 2026-11-29): whether the app
 should offer that, for a kind of file that only a take of six hours or more in an old version
 made.
-
-## A WAV on a FAT32 card stops at 4 GiB
-Past 4 GiB (6 h 12 min at 48 kHz stereo 16-bit, 3 h 6 min at 96 kHz) a WAV is finished as RF64
-(`WavPcmEncoder.header()`), one file however long. But FAT32, which SD cards of 32 GB and less
-usually are, holds no file of 4 GiB or more: there the write fails at 4 GiB and the take ends,
-saved to that point. Going on in a second file at 4 GiB, as the video recorder's `WavTrack` does on
-removable storage, would fix it. Open for a decision (asked 2026-11-29): the choice for long WAVs
-was RF64, one file, over parts; on FAT32 only parts can go on, and a take of several files
-reaches the recordings list, renaming, the report after a take and playback.

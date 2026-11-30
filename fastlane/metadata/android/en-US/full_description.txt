@@ -17,6 +17,6 @@ Features:
 • Clip warnings that say where: one light for the gain clipping the sound, another for sound that arrives already too loud for the mic, at any gain.
 • Microphone processing: Android's voice chain (noise reduction and auto-gain) or raw capture for clean USB or line-level mics.
 • Sample-rate warnings, e.g. when a USB interface only records at 48 kHz.
-• A capture error doesn't cost the recording: everything recorded up to that point is saved, and WAV files cut off by a crash still open in common players and editors. A WAV longer than 4 GB (six hours at 48 kHz stereo) is written as RF64, the long-file form of WAV that ffmpeg, Audacity and most editors read, even if it is cut off.
+• A capture error doesn't cost the recording: everything recorded up to that point is saved, and WAV files cut off by a crash still open in common players and editors. A WAV longer than 4 GB (six hours at 48 kHz stereo) is written as RF64, the long-file form of WAV that ffmpeg, Audacity and most editors read, even if it is cut off. On an SD card, which may not hold a file of 4 GB, it goes on in a second file, and a third, each a whole WAV of its own.
 
 No ads, no tracking, no network access.

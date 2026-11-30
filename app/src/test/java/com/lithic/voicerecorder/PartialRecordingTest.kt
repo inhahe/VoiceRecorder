@@ -164,6 +164,7 @@ class PartialRecordingTest {
 
     private class FakeEncoder(private val finishError: Throwable? = null) : PcmEncoder {
         var aborted = false
+        override val files: List<File> = emptyList()
         override fun start() {}
         override fun encode(data: ByteArray, len: Int) {}
         override fun finish() { finishError?.let { throw it } }

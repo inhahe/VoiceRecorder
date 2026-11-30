@@ -38,6 +38,18 @@ interface Recorder {
      */
     var onCaptureFailed: (() -> Unit)?
 
+    /**
+     * Called on the capture thread when a WAV on a card goes on in a new part (`<name>_part2.wav`,
+     * ...: [WavPartsEncoder]), as it is made: the file being written from now on.
+     */
+    var onNewPart: ((File) -> Unit)?
+
+    /**
+     * The take's files, in order: one, unless a WAV went on in parts. After [stop], what was
+     * written (a part that couldn't be made may be listed, and gone).
+     */
+    val files: List<File>
+
     /** Begin capture. Throws on failure (caller should surface the error and clean up). */
     fun start()
 

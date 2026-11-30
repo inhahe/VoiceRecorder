@@ -398,6 +398,15 @@ audio could vanish over a read error in its last second.
   all but its last second. Every WAV starts with the `JUNK` chunk that holds `ds64`'s place (it
   must come first): readers that walk the chunks skip it, as the format asks; one that assumes
   the 44-byte layout of the simplest WAVs misreads the app's.
+- **On a card, a WAV goes on in parts.** A removable card may be FAT32 (Android can't say which
+  file system a card has), which holds no file of 4 GiB or more, so RF64 can't help there: a
+  WAV on one (`StorageUtil.onRemovableStorage`) is written by `WavPartsEncoder`, which finishes
+  the part at 4 GiB less its header, on a frame, and goes on in `<name>_part2.wav`, `_part3`,
+  ... (a name taken is passed over), each a whole WAV of its own. The service makes the part
+  being written the `activeFile` (the recordings screen leaves it alone, and the notification
+  names it); the list shows each part as a recording, and the message after the take names
+  them (`StopReport.parts`). A part that can't be made ends the take there, keeping what came
+  before. Elsewhere a WAV is one file, however long.
 - **Cancel still discards.** `Recorder.cancel()` deletes by definition, and is only used when a
   recording fails to start.
 

@@ -6,6 +6,16 @@ import java.util.Locale
 
 object StorageUtil {
 
+    /**
+     * Whether [dir] is on a removable card, which may be FAT32 and so hold no file of 4 GiB or
+     * more; whether it is can't be read through Android's API.
+     */
+    fun onRemovableStorage(dir: File): Boolean = try {
+        android.os.Environment.isExternalStorageRemovable(dir)
+    } catch (_: IllegalArgumentException) {
+        false // not on shared storage at all
+    }
+
     /** Free bytes available on the filesystem backing [dir]. Returns 0 if it can't be read. */
     fun freeBytes(dir: File): Long = try {
         val probe = firstExistingAncestor(dir)

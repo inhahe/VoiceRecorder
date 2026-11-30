@@ -708,8 +708,10 @@ class MainActivity : AppCompatActivity() {
         val file = report.file
         val error = report.error
         val advice = clipAdvice(report.clips.clippedAt)?.let { getString(it) }
+        // A WAV on a card that went on in parts: said after the name.
+        val parts = report.parts.takeIf { it.isNotEmpty() }?.let { getString(R.string.saved_in_parts, it.joinToString(", ") { p -> p.name }) }
         if (error != null && file != null) {
-            val message = getString(R.string.recording_ended_with_error_message, error, file.name)
+            val message = getString(R.string.recording_ended_with_error_message, error, file.name) + (parts?.let { "\n\n$it" } ?: "")
             AlertDialog.Builder(this)
                 .setTitle(R.string.recording_ended_with_error)
                 .setMessage(if (advice != null) "$message\n\n$advice" else message)
@@ -722,13 +724,14 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton(R.string.ok, null)
                 .show()
         } else if (file != null) {
-            val message = if (advice != null) {
+            val saved = if (advice != null) {
                 getString(R.string.saved_as_clipped, advice, file.name)
             } else {
                 getString(R.string.saved_as, file.name)
             }
+            val message = saved + (parts?.let { " $it" } ?: "")
             Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG)
-                .setTextMaxLines(3) // the advice and a long file name need more than the default 2
+                .setTextMaxLines(5) // the advice, a long file name and the parts need more than the default 2
                 .setAction(R.string.play) {
                     startActivity(Intent(this, RecordingsActivity::class.java).putExtra(RecordingsActivity.EXTRA_PLAY, file.path))
                 }

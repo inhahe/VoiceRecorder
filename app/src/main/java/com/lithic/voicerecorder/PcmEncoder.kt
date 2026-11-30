@@ -26,6 +26,12 @@ interface PcmEncoder {
     /** Encode/append one PCM buffer ([len] valid bytes). Called only from the capture thread. */
     fun encode(data: ByteArray, len: Int)
 
+    /**
+     * The files written, in order: one, unless a WAV went on in parts ([WavPartsEncoder]). From
+     * any thread.
+     */
+    val files: List<File>
+
     /** Flush and finalise the output file. A second call does nothing. */
     fun finish()
 
@@ -55,8 +61,17 @@ fun endTake(encoder: PcmEncoder, failure: Throwable?, capturedBytes: Long): Thro
 }
 
 object PcmEncoderFactory {
-    fun create(spec: AudioFormatSpec, outputFile: File): PcmEncoder = when (spec.format) {
-        AudioFormat.WAV -> WavPcmEncoder(spec, outputFile)
+    /**
+     * The encoder for a take of [spec] into [outputFile]. A WAV on a removable card, which may be
+     * FAT32, goes on in parts past 4 GiB ([WavPartsEncoder]; [onNewPart] is told of each);
+     * elsewhere it is one file, RF64 past 4 GiB.
+     */
+    fun create(spec: AudioFormatSpec, outputFile: File, onNewPart: (File) -> Unit = {}): PcmEncoder = when (spec.format) {
+        AudioFormat.WAV -> WavPartsEncoder(
+            spec, outputFile,
+            partBytes = if (StorageUtil.onRemovableStorage(outputFile.absoluteFile.parentFile ?: outputFile)) WavPartsEncoder.FAT32_PART_BYTES else Long.MAX_VALUE,
+            onNewPart = onNewPart,
+        )
         AudioFormat.M4A -> MediaCodecPcmEncoder(
             spec, outputFile,
             mime = requireNotNull(AudioFormat.M4A.mime),
@@ -121,10 +136,15 @@ class WavPcmEncoder internal constructor(
         f.write(header(dataBytes = null))
     }
 
-    override fun encode(data: ByteArray, len: Int) {
+    override val files: List<File> get() = listOf(outputFile)
+
+    override fun encode(data: ByteArray, len: Int) = write(data, 0, len)
+
+    /** Appends [length] bytes of [data] from [offset]: whole frames. */
+    internal fun write(data: ByteArray, offset: Int, length: Int) {
         val f = raf ?: return
-        f.write(data, 0, len)
-        written += len
+        f.write(data, offset, length)
+        written += length
         keepHeaderCurrent(f)
     }
 
@@ -228,6 +248,98 @@ class WavPcmEncoder internal constructor(
 }
 
 /**
+ * A WAV in parts, for a card that may be FAT32, which holds no file of 4 GiB or more: [first],
+ * then `<name>_part2.wav`, `_part3`, ... ([files]), each a whole WAV of its own holding at most
+ * [partBytes] of sound and finished as the next begins, so that a take longer than that goes on
+ * rather than ending at 4 GiB. Below [partBytes] it is [first] alone, as [WavPcmEncoder] writes
+ * it. A part that can't be made fails the take there, as a failed write does: what came before
+ * is kept.
+ *
+ * @param partBytes the most sound one part may hold: [FAT32_PART_BYTES] on a card that may be
+ *   FAT32 (`StorageUtil.onRemovableStorage`), else no limit.
+ * @param onNewPart told of each part after the first, on the capture thread, as it is made.
+ */
+class WavPartsEncoder(
+    private val spec: AudioFormatSpec,
+    private val first: File,
+    partBytes: Long = Long.MAX_VALUE,
+    private val onNewPart: (File) -> Unit = {},
+) : PcmEncoder {
+
+    private val frameBytes = spec.channels * 2
+    private val partFrames = partBytes / frameBytes
+    private var current: WavPcmEncoder? = null
+
+    init {
+        // A part must hold a frame, or every frame would want a part of its own, for ever.
+        require(partFrames > 0) { "a part of $partBytes bytes holds no $frameBytes-byte frame" }
+    }
+    private var framesInPart = 0L
+    private val made = ArrayList<File>()
+
+    override val files: List<File> get() = synchronized(made) { made.toList() }
+
+    override fun start() = open(first)
+
+    /** Makes [file] the part being written: held before it starts, so [abort] takes it away. */
+    private fun open(file: File) {
+        synchronized(made) { made.add(file) }
+        val part = WavPcmEncoder(spec, file)
+        current = part
+        framesInPart = 0
+        part.start()
+    }
+
+    override fun encode(data: ByteArray, len: Int) {
+        var offset = 0
+        var left = (len / frameBytes).toLong()
+        while (left > 0) {
+            val part = current ?: return
+            if (framesInPart >= partFrames) {
+                // Full: finished as a WAV of its own, and the take goes on in the next.
+                part.finish()
+                current = null
+                val dir = first.absoluteFile.parentFile ?: first
+                val next = StorageUtil.uniqueFile(dir, "${first.nameWithoutExtension}_part${files.size + 1}", "wav")
+                onNewPart(next)
+                try {
+                    open(next)
+                } catch (t: Throwable) {
+                    current?.abort() // a part that couldn't start holds nothing
+                    current = null
+                    throw t
+                }
+                continue
+            }
+            val n = minOf(left, partFrames - framesInPart)
+            val bytes = (n * frameBytes).toInt()
+            part.write(data, offset, bytes)
+            framesInPart += n
+            offset += bytes
+            left -= n
+        }
+    }
+
+    override fun finish() {
+        val part = current ?: return
+        current = null
+        part.finish()
+    }
+
+    /** Deletes every part: only for a take with nothing worth keeping ([endTake]). */
+    override fun abort() {
+        current?.abort()
+        current = null
+        for (f in files) f.delete()
+    }
+
+    companion object {
+        /** The most sound a part on FAT32 holds: the file, header and all, under 4 GiB. */
+        const val FAT32_PART_BYTES = 0xFFFFFFFFL - WavPcmEncoder.HEADER_BYTES
+    }
+}
+
+/**
  * Encodes PCM to a compressed codec via [MediaCodec] and muxes it into a container with
  * [MediaMuxer]. Used for AAC-in-MP4 (.m4a) and Opus-in-OGG (.opus).
  *
@@ -240,6 +352,8 @@ class MediaCodecPcmEncoder(
     private val mime: String,
     private val muxerOutputFormat: Int
 ) : PcmEncoder {
+
+    override val files: List<File> get() = listOf(outputFile)
 
     private var codec: MediaCodec? = null
     private var muxer: MediaMuxer? = null

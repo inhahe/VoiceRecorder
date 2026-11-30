@@ -58,6 +58,13 @@ class PcmRecorder(
 
     @Volatile override var onCaptureFailed: (() -> Unit)? = null
 
+    @Volatile override var onNewPart: ((File) -> Unit)? = null
+
+    /** The take's encoder, kept after [stop] for [files]. */
+    @Volatile private var takeEncoder: PcmEncoder? = null
+
+    override val files: List<File> get() = takeEncoder?.files ?: listOf(outputFile)
+
     @Volatile private var recording = false
     @Volatile private var paused = false
     private var worker: Thread? = null
@@ -97,7 +104,8 @@ class PcmRecorder(
         _preferredInput?.let { ar.setPreferredDevice(it) }
         audioRecord = ar
 
-        val enc = PcmEncoderFactory.create(spec, outputFile)
+        val enc = PcmEncoderFactory.create(spec, outputFile) { part -> onNewPart?.invoke(part) }
+        takeEncoder = enc
         try {
             enc.start()
         } catch (t: Throwable) {
@@ -186,6 +194,7 @@ class PcmRecorder(
         encoder = null
         analyzer?.reset()
         outputFile.delete()
+        for (f in files) f.delete()
     }
 
     private fun releaseAudioRecord() {
