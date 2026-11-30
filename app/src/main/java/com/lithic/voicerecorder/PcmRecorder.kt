@@ -24,7 +24,9 @@ class PcmRecorder(
     initialGainDb: Int = 0,
     initialInput: AudioDeviceInfo? = null,
     /** `MediaRecorder.AudioSource` constant; fixed for the life of the AudioRecord. */
-    private val audioSource: Int = MediaRecorder.AudioSource.MIC
+    private val audioSource: Int = MediaRecorder.AudioSource.MIC,
+    /** What the take knows of whether its card holds files of 4 GiB; null off a removable card. */
+    private val card: CardAnswer? = null,
 ) : Recorder {
 
     /** Cached linear multiplier so the capture loop never does a pow() per buffer. */
@@ -84,7 +86,10 @@ class PcmRecorder(
         if (minBuffer == AudioRecord.ERROR || minBuffer == AudioRecord.ERROR_BAD_VALUE) {
             throw IllegalStateException("Sample rate ${spec.sampleRate} not supported for PCM capture")
         }
-        val bufferSize = minBuffer * 2
+        // A second of buffer at least: the input must outlast a stall of the thread that reads it,
+        // which also encodes and writes the file (a WAV's next part made on a card, say), or
+        // the sound lost there is a gap in the take.
+        val bufferSize = maxOf(minBuffer * 2, spec.sampleRate * spec.frameBytes)
 
         val ar = AudioRecord(
             audioSource,
@@ -102,7 +107,7 @@ class PcmRecorder(
         _preferredInput?.let { ar.setPreferredDevice(it) }
         audioRecord = ar
 
-        val enc = PcmEncoderFactory.create(spec, outputFile) { part -> onNewPart?.invoke(part) }
+        val enc = PcmEncoderFactory.create(spec, outputFile, card) { part -> onNewPart?.invoke(part) }
         encoder = enc
         try {
             enc.start()

@@ -155,11 +155,38 @@ class PartialRecordingTest {
         enc.start()
         try {
             enc.write(chunk, 0, chunk.size)
-            assertTrue(enc.canGrowPast(limit = 1_000_000))
+            assertEquals(true, enc.canGrowPast(limit = 1_000_000))
             assertEquals(80L + chunk.size, file.length())
             enc.write(chunk, 0, chunk.size) // and the next write goes where it would have
             enc.finish()
             assertArrayEquals(chunk + chunk, file.readBytes().copyOfRange(80, file.length().toInt()))
+        } finally {
+            enc.abort()
+        }
+    }
+
+    @Test fun `a card too full to try is not tried`() {
+        // It would refuse for want of room: that says nothing of the card.
+        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, usableSpace = { 1L shl 20 })
+        enc.start()
+        try {
+            enc.write(chunk, 0, chunk.size)
+            assertNull(enc.canGrowPast(limit = 1_000_000))
+        } finally {
+            enc.abort()
+        }
+    }
+
+    @Test fun `bytes past the sound are not counted as sound`() {
+        // As a try of the card that couldn't put the file back would leave it: longer than written.
+        val enc = WavPcmEncoder(spec, file)
+        enc.start()
+        try {
+            enc.write(chunk, 0, chunk.size)
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(it.length() + 1_000) }
+            enc.finish()
+            assertEquals(80L + chunk.size, file.length())
+            assertEquals(chunk.size.toLong(), WavFields.read(file.readBytes()).dataSize)
         } finally {
             enc.abort()
         }

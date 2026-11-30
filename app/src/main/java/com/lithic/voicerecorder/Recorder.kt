@@ -79,7 +79,8 @@ interface Recorder {
 object RecorderFactory {
     /**
      * All formats now share the single [PcmRecorder] capture path; the format only decides which
-     * [PcmEncoder] sink is used. An optional [analyzer] is fed the same PCM for the live spectrum.
+     * [PcmEncoder] sink is used. An optional [analyzer] is fed the same PCM for the live spectrum;
+     * [card] is what the take knows of its removable card, if it is on one ([CardFiles]).
      */
     fun create(
         spec: AudioFormatSpec,
@@ -87,6 +88,7 @@ object RecorderFactory {
         analyzer: SpectrumAnalyzer? = null,
         gainDb: Int = 0,
         input: AudioDeviceInfo? = null,
-        audioSource: Int = MediaRecorder.AudioSource.MIC
-    ): Recorder = PcmRecorder(spec, outputFile, analyzer, gainDb, input, audioSource)
+        audioSource: Int = MediaRecorder.AudioSource.MIC,
+        card: CardAnswer? = null,
+    ): Recorder = PcmRecorder(spec, outputFile, analyzer, gainDb, input, audioSource, card)
 }

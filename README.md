@@ -62,7 +62,8 @@ built-in directory navigator.
   warning, by the app being killed or the phone dying, still opens in ffmpeg- and libsndfile-based
   players and editors. A WAV longer than 4 GB (six hours at 48 kHz stereo) is written as RF64, the
   long-file form of WAV that ffmpeg, Audacity and most editors read, even if it is cut off. On an
-  SD card that can't hold a file of 4 GB (FAT32: the app tries, as the take reaches it), it goes
+  SD card that can't hold a file of 4 GB (FAT32: the app reads which the card is as the take
+  starts, or else tries as the take reaches 4 GB, and remembers each card's answer), it goes
   on in `_part2.wav`, `_part3.wav`, ... instead, each a whole WAV of its own; renaming the first
   renames its parts with it.
 - **Sample-rate warning:** USB interfaces are often 48 kHz-only, so recording them at the app's
@@ -187,7 +188,8 @@ debugKeystore=D:/path/to/debug.keystore
 | `Fft.kt` | Dependency-free radix-2 FFT. |
 | `AudioFormatSpec.kt` | Format enum (incl. each format's encoder mime) + resolved spec; candidate rate/bitrate lists, kHz labelling, rate snapping, bytes/second estimation. |
 | `SampleRateSupport.kt` | Probes which sample rates this device can actually record in each format — capture and encoder each get a veto. Cached per format+channels. |
-| `Settings.kt` | SharedPreferences-backed defaults, save dir, filename pattern, recent-filename MRU list. |
+| `Settings.kt` | SharedPreferences-backed defaults, save dir, filename pattern, recent-filename MRU list, and what takes found of each card (`cardBigFiles`, by volume id). |
+| `CardFiles.kt` | Shared with the video recorder: whether a removable card holds files of 4 GiB, read from its mount in `/proc/self/mountinfo`, remembered per card, or tried by growing a file past FAT32's limit for a moment (`canGrowPast`); `CardAnswer`, what one take knows of its card. |
 | `StorageUtil.kt` | Free-space / available-recording-time helpers, unique-filename resolution (a new take never beside an older take's parts), and whether a folder is on a removable card. |
 | `PermissionUtil.kt` | Mic / notification / storage (incl. All-files-access) permission logic. |
 | `DirectoryPickerDialog.kt` | The custom folder navigator (browse, create, off-limits marking). |

@@ -62,16 +62,17 @@ fun endTake(encoder: PcmEncoder, failure: Throwable?, capturedBytes: Long): Thro
 
 object PcmEncoderFactory {
     /**
-     * The encoder for a take of [spec] into [outputFile]. A WAV on a removable card goes on in
-     * parts past 4 GiB if the card turns out to be FAT32, which holds no bigger file
-     * ([WavPartsEncoder]; [onNewPart] is told of each); else, and elsewhere, it is one file, RF64
-     * past 4 GiB.
+     * The encoder for a take of [spec] into [outputFile]. A WAV on a removable card ([card] not
+     * null: what the take knows of it) goes on in parts past 4 GiB if the card is FAT32, which
+     * holds no bigger file ([WavPartsEncoder]; [onNewPart] is told of each); else, and
+     * elsewhere, it is one file, RF64 past 4 GiB.
      */
-    fun create(spec: AudioFormatSpec, outputFile: File, onNewPart: (File) -> Unit = {}): PcmEncoder = when (spec.format) {
+    fun create(spec: AudioFormatSpec, outputFile: File, card: CardAnswer? = null, onNewPart: (File) -> Unit = {}): PcmEncoder = when (spec.format) {
         AudioFormat.WAV -> WavPartsEncoder(
             spec, outputFile,
-            partBytes = if (StorageUtil.onRemovableStorage(outputFile.absoluteFile.parentFile ?: outputFile)) WavPartsEncoder.FAT32_PART_BYTES else Long.MAX_VALUE,
+            partBytes = if (card != null && card.bigFiles != true) WavPartsEncoder.FAT32_PART_BYTES else Long.MAX_VALUE,
             onNewPart = onNewPart,
+            card = card ?: CardAnswer(true),
         )
         AudioFormat.M4A -> MediaCodecPcmEncoder(
             spec, outputFile,
@@ -102,11 +103,13 @@ object PcmEncoderFactory {
  *
  * @param riffLimit the largest size RIFF's 32-bit fields can say, past which the file is RF64:
  *   [RIFF_LIMIT], or less in the tests, which can't write 4 GiB.
+ * @param usableSpace the free space where the file is, which [canGrowPastFat32] wants enough of.
  */
 class WavPcmEncoder internal constructor(
     private val spec: AudioFormatSpec,
     private val outputFile: File,
     private val riffLimit: Long,
+    private val usableSpace: () -> Long = { (outputFile.absoluteFile.parentFile ?: outputFile).usableSpace },
 ) : WavPart {
 
     constructor(spec: AudioFormatSpec, outputFile: File) : this(spec, outputFile, RIFF_LIMIT)
@@ -137,20 +140,22 @@ class WavPcmEncoder internal constructor(
     }
 
     /**
-     * Whether this file can grow past what FAT32 holds ([FAT32_MAX_FILE]), tried by making it that
-     * long and a byte more for a moment, then as it was: Android can't say which file system a
-     * card has, and a removable card is as often exFAT, which holds files of any size, as FAT32,
-     * which refuses. Asked of a part about to reach that size, so it grows by a few bytes at most.
-     * False if the file isn't open.
+     * Whether this file can grow past what FAT32 holds ([CardFiles.FAT32_MAX_FILE]), tried by
+     * making it that long and a byte more for a moment, then as it was ([CardFiles.canGrowPast]):
+     * what the card's mount didn't say. Asked of a part about to reach that size, so it grows by a
+     * few bytes at most. Null if that can't be told: the file isn't open, or the card is too full
+     * for the try ([TRY_FREE_MARGIN_BYTES]).
      */
-    override fun canGrowPastFat32(): Boolean = canGrowPast(FAT32_MAX_FILE)
+    override fun canGrowPastFat32(): Boolean? = canGrowPast(CardFiles.FAT32_MAX_FILE)
 
     /**
-     * Whether this file can be made [limit] and a byte long ([canGrowPastFat32]; less in the
-     * tests, which can't make a file of 4 GiB), leaving it as it was: its length, and where the
-     * next write goes.
+     * [canGrowPastFat32] for a [limit] of the tests' choosing (they can't make a file of 4 GiB),
+     * leaving the file as it was: its length, and where the next write goes.
      */
-    internal fun canGrowPast(limit: Long): Boolean = raf?.let { canGrowPast(it, limit) } ?: false
+    internal fun canGrowPast(limit: Long): Boolean? {
+        val f = raf ?: return null
+        return CardFiles.canGrowPast(f, limit) { growth -> usableSpace() >= growth + TRY_FREE_MARGIN_BYTES }
+    }
 
     /** Appends [length] bytes of [data] from [offset]: whole frames. */
     override fun write(data: ByteArray, offset: Int, length: Int) {
@@ -173,13 +178,15 @@ class WavPcmEncoder internal constructor(
         headerSays = written
     }
 
-
     override fun finish() {
         val f = raf ?: return
         try {
-            // The file's own length, not [written]: what really reached the file.
+            // What was written, and no more than reached the file: bytes past it (a try of the
+            // card that couldn't put the file back) aren't sound.
+            val dataBytes = minOf(f.length() - HEADER_BYTES, written)
+            if (f.length() > HEADER_BYTES + dataBytes) f.setLength(HEADER_BYTES + dataBytes)
             f.seek(0)
-            f.write(header(f.length() - HEADER_BYTES))
+            f.write(header(dataBytes))
         } finally {
             f.close()
             raf = null
@@ -208,32 +215,12 @@ class WavPcmEncoder internal constructor(
         /** Whether [dataBytes] of samples make the file too large for RIFF's sizes ([riffLimit]): RF64. */
         private fun needsRf64(dataBytes: Long, riffLimit: Long): Boolean = dataBytes + HEADER_BYTES - 8 > riffLimit
 
-
-        /**
-         * Whether [f] can be made [limit] and a byte long, tried and then put back as it was: its
-         * length, and where its next write goes (`setLength` leaves the position alone unless
-         * it shortens the file past it, which putting it back doesn't). It grows by what lies
-         * between its length and [limit] for that moment: on exFAT those clusters are taken,
-         * and older drivers write zeros into them, so it is asked close to [limit].
-         */
-        internal fun canGrowPast(f: RandomAccessFile, limit: Long): Boolean {
-            val length = f.length()
-            return try {
-                f.setLength(maxOf(length, limit + 1))
-                true
-            } catch (_: java.io.IOException) {
-                false // EFBIG: a FAT32 card (or no room for the bytes, which comes to the same)
-            } finally {
-                try { f.setLength(length) } catch (_: java.io.IOException) {}
-            }
-        }
+        /** Free space [canGrowPast] wants beyond the growth: a cluster, exFAT's largest. */
+        private const val TRY_FREE_MARGIN_BYTES = 32L shl 20
 
         /** More than 32 bits can say, and a RIFF header's sizes would wrap. */
         private fun checkRiffLimit(riffLimit: Long) =
             require(riffLimit in 0..RIFF_LIMIT) { "riffLimit $riffLimit is past what RIFF can say" }
-
-        /** The most FAT32 holds in one file: 4 GiB less a byte. */
-        const val FAT32_MAX_FILE = 0xFFFFFFFFL
 
         /**
          * The 80-byte header for [dataBytes] of [channels]-channel 16-bit PCM at [sampleRate]:
@@ -301,8 +288,8 @@ interface WavPart {
     /** Appends [length] bytes of [data] from [offset]: whole frames. */
     fun write(data: ByteArray, offset: Int, length: Int)
 
-    /** Whether the file can grow past what FAT32 holds ([WavPcmEncoder.canGrowPastFat32]). */
-    fun canGrowPastFat32(): Boolean
+    /** Whether the file can grow past what FAT32 holds ([WavPcmEncoder.canGrowPastFat32]); null if that can't be told. */
+    fun canGrowPastFat32(): Boolean?
 
     /** Writes the sizes into the header and closes the file. */
     fun finish()
@@ -315,19 +302,21 @@ interface WavPart {
  * A WAV on a card, in parts where the card needs them: one that may be FAT32 holds no file of
  * 4 GiB or more, so a take longer than that goes on in `<name>_part2.wav`, `_part3`, ...
  * ([files]), each a whole WAV of its own holding at most [partBytes] of sound, rather than ending
- * there. Whether the card does need them is tried as the first part is about to reach that size
- * ([WavPart.canGrowPastFat32]: an exFAT card, which most cards over 32 GB are, holds files of any size),
- * and if it doesn't, the take stays one file, RF64 past 4 GiB, as it is on the phone's own
- * storage. Below [partBytes] it is [first] alone, as [WavPcmEncoder] writes it.
+ * there. Whether the card does need them is what the take knows of it ([card]: its mount, or an
+ * earlier take's finding), else what the first part finds as it is about to reach that size
+ * ([WavPart.canGrowPastFat32], told to [card]): an exFAT card, which most cards over 32 GB are,
+ * holds files of any size, and the take stays one file, RF64 past 4 GiB, as it is on the phone's
+ * own storage. Below [partBytes] it is [first] alone, as [WavPcmEncoder] writes it.
  *
- * A full part is finished on a thread of its own, the take going on meanwhile in the next: its
- * header and its closing can wait on the card, and the microphone's buffer holds well under a
- * second. A part that can't be made, or finished, fails the take, as a failed write does: what
- * came before is kept.
+ * A full part is finished, and the next made, on the capture thread, as every write is: a few
+ * directory updates once in six hours, which the second of sound the microphone's buffer holds
+ * ([PcmRecorder]) covers. A part that can't be made, or finished, fails the take, as a failed
+ * write does: what came before is kept.
  *
  * @param partBytes the most sound one part may hold: [FAT32_PART_BYTES] on a removable card
- *   (`StorageUtil.onRemovableStorage`), else no limit.
+ *   (`StorageUtil.onRemovableStorage`) not known to hold big files, else no limit.
  * @param onNewPart told of each part after the first, on the capture thread, as it is made.
+ * @param card what the take knows of whether its card holds files of 4 GiB ([CardFiles]).
  * @param makePart one part's file: a [WavPcmEncoder]; the tests' fakes don't grow to 4 GiB to
  *   answer [WavPart.canGrowPastFat32], or fail as asked.
  */
@@ -336,11 +325,17 @@ class WavPartsEncoder internal constructor(
     private val first: File,
     partBytes: Long,
     private val onNewPart: (File) -> Unit,
+    private val card: CardAnswer,
     private val makePart: (AudioFormatSpec, File) -> WavPart,
 ) : PcmEncoder {
 
-    constructor(spec: AudioFormatSpec, first: File, partBytes: Long = Long.MAX_VALUE, onNewPart: (File) -> Unit = {}) :
-        this(spec, first, partBytes, onNewPart, { s, f -> WavPcmEncoder(s, f) })
+    constructor(
+        spec: AudioFormatSpec,
+        first: File,
+        partBytes: Long = Long.MAX_VALUE,
+        onNewPart: (File) -> Unit = {},
+        card: CardAnswer = CardAnswer(null),
+    ) : this(spec, first, partBytes, onNewPart, card, { s, f -> WavPcmEncoder(s, f) })
 
     private val frameBytes = spec.frameBytes
     private var partFrames = partBytes / frameBytes
@@ -353,13 +348,6 @@ class WavPartsEncoder internal constructor(
     private var current: WavPart? = null
     private var framesInPart = 0L
     private val made = ArrayList<File>()
-
-    /** Whether the card has been tried ([WavPart.canGrowPastFat32]): once a take. */
-    private var tried = false
-
-    /** The full part being finished, on a thread of its own; what went wrong finishing one. */
-    private var finishing: Thread? = null
-    @Volatile private var finishError: Throwable? = null
 
     override val files: List<File> get() = synchronized(made) { made.toList() }
 
@@ -403,19 +391,18 @@ class WavPartsEncoder internal constructor(
 
     /** Writes [length] bytes of [data] from [offset], whole frames, going on in a new part when one is full. */
     private fun writeFrames(data: ByteArray, from: Int, length: Int) {
-        finishError?.let { throw it }
         var offset = from
         var left = (length / frameBytes).toLong()
         while (left > 0) {
             val part = current ?: return
             if (framesInPart >= partFrames) {
-                if (!tried) {
-                    tried = true
-                    if (part.canGrowPastFat32()) {
-                        // Not FAT32 after all: one file, RF64 past 4 GiB.
-                        partFrames = Long.MAX_VALUE
-                        continue
-                    }
+                // Known, or tried now; a try that can't tell splits, as on FAT32, and is made
+                // again at the next part's end.
+                val big = card.bigFiles ?: part.canGrowPastFat32()?.also { card.learnt(it) }
+                if (big == true) {
+                    // Not FAT32 after all: one file, RF64 past 4 GiB.
+                    partFrames = Long.MAX_VALUE
+                    continue
                 }
                 goOnInNext(part)
                 continue
@@ -429,19 +416,11 @@ class WavPartsEncoder internal constructor(
         }
     }
 
-    /** Ends the full [part] (on a thread of its own) and goes on in the next. */
+    /** Ends the full [part] and goes on in the next. */
     private fun goOnInNext(part: WavPart) {
-        awaitFinishing() // the one before: hours ago
-        // Started before the part is let go of: if no thread can be had, the take ends with the
-        // part still its own, to be finished as it ends.
-        finishing = Thread({
-            try {
-                part.finish()
-            } catch (t: Throwable) {
-                finishError = t
-            }
-        }, "wav-part-finish").apply { start() }
+        // Let go of first: a part that fails to finish has closed its file, and fails the take.
         current = null
+        part.finish()
         // Its own name, or (taken) the next free with a _2, _3, ...
         val canonical = partFile(first, files.size + 1)
         val next = StorageUtil.uniqueFile(canonical.parentFile ?: canonical, canonical.nameWithoutExtension, canonical.extension)
@@ -455,35 +434,22 @@ class WavPartsEncoder internal constructor(
         }
     }
 
-    /** Waits for the full part being finished, if one is, and throws what went wrong finishing it. */
-    private fun awaitFinishing() {
-        finishing?.join()
-        finishing = null
-        finishError?.let { throw it }
-    }
-
     override fun finish() {
         val part = current
         current = null
-        try {
-            part?.finish()
-        } finally {
-            awaitFinishing()
-        }
+        part?.finish()
     }
 
     /** Deletes every part: only for a take with nothing worth keeping ([endTake]). */
     override fun abort() {
         current?.abort()
         current = null
-        finishing?.join()
-        finishing = null
         for (f in files) f.delete()
     }
 
     companion object {
         /** The most sound a part on FAT32 holds: the file, header and all, under 4 GiB. */
-        const val FAT32_PART_BYTES = WavPcmEncoder.FAT32_MAX_FILE - WavPcmEncoder.HEADER_BYTES
+        const val FAT32_PART_BYTES = CardFiles.FAT32_MAX_FILE - WavPcmEncoder.HEADER_BYTES
 
         /** The most bytes a file name may have (the name alone, as UTF-8): Android's file systems' limit. */
         const val MAX_NAME_BYTES = 255

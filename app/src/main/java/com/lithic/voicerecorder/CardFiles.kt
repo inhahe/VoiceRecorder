@@ -1,0 +1,158 @@
+package com.lithic.voicerecorder
+
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+
+/**
+ * Whether a folder's storage holds files of 4 GiB or more. FAT32, which a removable card may be
+ * (as a rule one of 32 GB or less), holds none; exFAT (most cards above 32 GB), and the file
+ * systems a USB drive may have, hold files of any size; the phone's own storage too. Android's
+ * API can't say which a card is. The mount table usually does ([typeFromMountInfo]: the card's
+ * own mount, `/mnt/media_rw/<its id>`, with its type); where it doesn't (the mount isn't listed,
+ * or its type says nothing, as a FUSE driver's doesn't), a file about to reach 4 GiB is tried
+ * ([canGrowPast]). What is learnt is kept by the card's id ([CardAnswer]), so a card is tried at
+ * most once. Shared with the video recorder. Pure, apart from [readMountInfo].
+ */
+object CardFiles {
+
+    /** The most FAT32 holds in one file: 4 GiB less a byte. */
+    const val FAT32_MAX_FILE = 0xFFFFFFFFL
+
+    /**
+     * The id of the removable volume [dir] is on (`1234-ABCD` in `/storage/1234-ABCD/...`), or
+     * null for the phone's own storage (`/storage/emulated/...`) and anything not under
+     * `/storage`. [dir] as its canonical path.
+     */
+    fun volumeId(dir: String): String? {
+        val parts = dir.trimEnd('/').split('/')
+        if (parts.size < 3 || parts[0].isNotEmpty() || parts[1] != "storage") return null
+        val id = parts[2]
+        return id.takeIf { it.isNotEmpty() && it != "emulated" && it != "self" }
+    }
+
+    /**
+     * The file system [mountInfo] (as `/proc/self/mountinfo` reads) gives the volume [id]: its
+     * own mount, `/mnt/media_rw/<id>`, or failing that any mount at a path ending `/<id>` whose
+     * type isn't a layer over another (FUSE, sdcardfs and the like, which say nothing of the
+     * card); null if none is listed. Samsung's `sdfat`, which serves FAT and exFAT alike, is
+     * what its `fs=` option says it is serving (`fs=exfat`, `fs=vfat:32`): `exfat`, `vfat`.
+     */
+    fun typeFromMountInfo(mountInfo: String, id: String): String? {
+        var fallback: String? = null
+        for (line in mountInfo.lineSequence()) {
+            // <id> <parent> <dev> <root> <mount point> <options> [optional...] - <type> <source> <options>
+            val sep = line.indexOf(" - ")
+            if (sep < 0) continue
+            val left = line.substring(0, sep).split(' ')
+            val right = line.substring(sep + 3).split(' ')
+            if (left.size < 5 || right.isEmpty()) continue
+            val point = left[4]
+            val type = right[0].let { if (it == "sdfat") servedBySdfat(right.getOrNull(2)) else it }
+            if (point == "/mnt/media_rw/$id") return type
+            if (fallback == null && point.endsWith("/$id") && type !in LAYERS) fallback = type
+        }
+        return fallback
+    }
+
+    /** What an `sdfat` mount with [options] serves (its `fs=` option, `vfat:32` read as `vfat`), or `sdfat` if they don't say. */
+    private fun servedBySdfat(options: String?): String =
+        options?.split(',')?.firstOrNull { it.startsWith("fs=") }?.removePrefix("fs=")?.substringBefore(':')
+            ?.takeIf { it.isNotEmpty() } ?: "sdfat"
+
+    /** The mount table's types that are layers over another file system: they say nothing of it. */
+    private val LAYERS = setOf("fuse", "fuseblk", "sdcardfs", "esdfs", "tmpfs", "overlay")
+
+    /** What a file system type says of files of 4 GiB: yes, no, or null (it can't say). */
+    fun holdsBigFiles(type: String?): Boolean? = when (type?.lowercase()) {
+        "vfat", "msdos", "fat", "fat32", "umsdos" -> false
+        "exfat", "texfat", "ext4", "ext3", "f2fs", "ntfs", "ntfs3", "btrfs", "xfs" -> true
+        else -> null // a FUSE driver (fuseblk), an sdfat that didn't say, or not listed
+    }
+
+    /**
+     * What a take in [dir] (a canonical path on a removable card) starts out knowing of the card:
+     * what its mount in [mountInfo] says, else what [remembered] has of its volume id from an
+     * earlier take, else nothing yet; what the take then finds is handed to [remember] with the
+     * id. A card whose id [dir] doesn't show can't be remembered: each take finds out afresh.
+     */
+    fun answerFor(
+        dir: String,
+        mountInfo: String?,
+        remembered: (id: String) -> Boolean?,
+        remember: (id: String, bigFiles: Boolean) -> Unit,
+    ): CardAnswer {
+        val id = volumeId(dir) ?: return CardAnswer(null)
+        val mounted = mountInfo?.let { holdsBigFiles(typeFromMountInfo(it, id)) }
+        return CardAnswer(mounted ?: remembered(id)) { remember(id, it) }
+    }
+
+    /** `/proc/self/mountinfo`, or null if it can't be read. */
+    fun readMountInfo(): String? = try {
+        File("/proc/self/mountinfo").readText()
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    /**
+     * Whether [f] can be made [limit] and a byte long, tried and then put back as it was: its
+     * length, and where its next write goes (`setLength` leaves the position alone unless it
+     * shortens the file past it, which putting it back doesn't). Yes only if the file then is
+     * that long: a storage layer that swallows a refusal mustn't pass for one that holds big
+     * files. It grows by what lies between its length and [limit] for that moment (on exFAT
+     * those clusters are taken, and older drivers write zeros into them), so it is asked close to
+     * [limit], and only if [mayGrowBy] allows that growth: room enough on the card, since a card
+     * too full to take the bytes would refuse for that reason. Null if the try isn't made (not
+     * allowed, or the length unreadable), leaving the file alone, or fails other than as FAT32
+     * refuses ([refusedForSize]): that says nothing of the card.
+     * A try that can't put the file back as it was throws, since what is written next would
+     * follow the stray bytes.
+     */
+    fun canGrowPast(f: RandomAccessFile, limit: Long, mayGrowBy: (Long) -> Boolean): Boolean? {
+        val length = try {
+            f.length()
+        } catch (_: IOException) {
+            return null
+        }
+        if (!mayGrowBy(maxOf(0L, limit + 1 - length))) return null
+        val grew = try {
+            f.setLength(maxOf(length, limit + 1))
+            f.length() > limit
+        } catch (e: IOException) {
+            // FAT32's refusal; any other (the card failing) says nothing of the card.
+            if (refusedForSize(e)) false else null
+        }
+        f.setLength(length) // throws if it can't: the file must not be left grown
+        return grew
+    }
+
+    /**
+     * Whether [e] is a file system's refusal of a file that size (EFBIG). Android's says so in its
+     * message (`ftruncate failed: EFBIG (File too large)`), as the errno's name and its text.
+     */
+    internal fun refusedForSize(e: IOException): Boolean =
+        e.message?.let { "EFBIG" in it || "File too large" in it } == true
+}
+
+/**
+ * What a take's files (the MP4 and the WAV alike) know of whether their card holds files of
+ * 4 GiB or more ([CardFiles]): [bigFiles] from the start if the card's answer was remembered or
+ * its mount says, else null until a file about to reach 4 GiB has been tried, when [learnt] is
+ * told (and [remember] keeps it, for the card's later takes). Thread-safe: the encoder's and the
+ * capture thread both ask.
+ */
+class CardAnswer(initial: Boolean?, private val remember: (Boolean) -> Unit = {}) {
+    @Volatile
+    var bigFiles: Boolean? = initial
+        private set
+
+    /** The card turned out to hold big files ([big]) or not: kept, once. */
+    @Synchronized
+    fun learnt(big: Boolean) {
+        if (bigFiles != null) return
+        bigFiles = big
+        remember(big)
+    }
+}

@@ -168,6 +168,18 @@ class RecordingService : Service() {
     }
 
     /**
+     * What is known of whether [dir]'s card holds files of 4 GiB, for a take there
+     * ([CardFiles.answerFor]: its mount, or what an earlier take found); null if [dir] isn't on
+     * a removable card.
+     */
+    private fun cardAnswerFor(dir: File): CardAnswer? {
+        if (!StorageUtil.onRemovableStorage(dir)) return null
+        val path = try { dir.canonicalPath } catch (_: java.io.IOException) { dir.absolutePath }
+        val settings = Settings(this)
+        return CardFiles.answerFor(path, CardFiles.readMountInfo(), settings::cardBigFiles, settings::rememberCard)
+    }
+
+    /**
      * Starts a recording from the chosen input. Throws [InputUnavailableException] when that input
      * isn't attached. With no preference to set, Android would record from the phone's mic
      * without anyone choosing it.
@@ -185,7 +197,10 @@ class RecordingService : Service() {
         outputFile.parentFile?.mkdirs()
         val r = RecorderFactory.create(
             spec, outputFile, analyzer, gainDb, input,
-            CaptureSource.androidSource(captureSource, CaptureSource.unprocessedSupported(this))
+            CaptureSource.androidSource(captureSource, CaptureSource.unprocessedSupported(this)),
+            // Only a WAV goes on in parts on a FAT32 card: a compressed take would need days to
+            // reach 4 GiB.
+            card = if (spec.format == AudioFormat.WAV) cardAnswerFor(outputFile.absoluteFile.parentFile ?: outputFile) else null,
         )
         // Capture that fails partway stops the recording here and now, keeping what it got. The
         // check skips a failure that a stop already in progress has dealt with.
