@@ -151,7 +151,8 @@ class PartialRecordingTest {
 
     @Test fun `trying the card leaves the file as it was`() {
         // As at a part's end on a card, with the limit put low: grown past it, then back.
-        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, fat32Limit = 1_000_000)
+        // Room enough, whatever the temporary folder's disk has.
+        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, fat32Limit = 1_000_000, usableSpace = { Long.MAX_VALUE })
         enc.start()
         try {
             enc.write(chunk, 0, chunk.size)
@@ -172,6 +173,37 @@ class PartialRecordingTest {
         try {
             enc.write(chunk, 0, chunk.size)
             assertNull(enc.canGrowPastFat32())
+        } finally {
+            enc.abort()
+        }
+    }
+
+    /** A file whose next write ([failNext]) gets half its bytes in, then fails: as a card filling, or refusing. */
+    private class HalfWrite(f: File) : java.io.RandomAccessFile(f, "rw") {
+        var failNext = false
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (!failNext) return super.write(b, off, len)
+            failNext = false
+            super.write(b, off, len / 2)
+            throw java.io.IOException("write failed: EFBIG (File too large)")
+        }
+    }
+
+    @Test fun `a write that fails partway leaves the next where it began`() {
+        lateinit var raf: HalfWrite
+        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, openFile = { HalfWrite(it).also { f -> raf = f } })
+        enc.start()
+        try {
+            val other = ByteArray(chunk.size) { 7 }
+            enc.write(chunk, 0, chunk.size)
+            raf.failNext = true
+            assertTrue(runCatching { enc.write(other, 0, other.size) }.isFailure)
+            enc.write(chunk, 0, chunk.size)
+            enc.finish()
+            val bytes = file.readBytes()
+            assertArrayEquals(chunk + chunk, bytes.copyOfRange(80, 80 + 2 * chunk.size))
+            assertEquals(2L * chunk.size, WavFields.read(bytes).dataSize)
         } finally {
             enc.abort()
         }

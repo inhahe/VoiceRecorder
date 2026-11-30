@@ -23,10 +23,12 @@ MainActivity ──binds──> RecordingService ──owns──> Recorder (Pcm
 - **One capture engine.** `PcmRecorder` owns the single `AudioRecord` and tees PCM to both the
   encoder and the analyzer, so the spectrum works for every format (no `MediaRecorder` path).
   It reads a spectrum hop at a time (20 ms, `SpectrumAnalyzer.hopFor`, through
-  `CaptureLoop.readBytes`) from an `AudioRecord` buffer of twice the device's minimum: reading the
-  whole buffer at once (160 ms on some phones) handed the meter its analyses in bursts, so it moved
-  in steps. `AudioRecord` keeps the whole buffer either way, so a late read loses nothing, and both
-  encoders take chunks of any size. The MediaCodec encoder takes only the output that is ready
+  `CaptureLoop.readBytes`) from an `AudioRecord` buffer of a second at least (twice the device's
+  minimum, if that is more): reading the whole buffer at once handed the meter its analyses in
+  bursts, so it moved in steps. `AudioRecord` keeps the whole buffer either way, so a late read
+  loses nothing, and a stall of the capture thread up to a second loses no sound; both encoders
+  take chunks of any size. The WAV is written on a thread of its own (`WavPartsEncoder`, through
+  a `WriteQueue`), so the card's stalls don't stall the capture thread at all. The MediaCodec encoder takes only the output that is ready
   while recording, rather than waiting up to 10 ms for more after every read, so the capture
   thread spends its time reading. Feeding the codec can still wait for a free input buffer, when
   the codec falls behind.
@@ -417,8 +419,11 @@ audio could vanish over a read error in its last second.
   4 GiB; on FAT32 the part ends there, on a frame, and the take goes on in `<name>_part2.wav`,
   `_part3`, ... (a name taken is passed over, and shortened if need be to fit the 255-byte limit:
   `partBase`), each a whole WAV of its own. The full part is finished, and the next made, on the
-  capture thread, as every write is: `AudioRecord` is given a second of buffer at least, which
-  covers those directory updates once in six hours. The service makes the part being
+  WAV's own writing thread, as every write is (`WriteQueue`, up to 64 MB of sound waiting): a
+  part's close can write back what the storage layer holds, and making one updates the card's
+  directory, which the capture thread must not wait for. A card believed to hold big files that
+  refuses a part past FAT32's size after all (EFBIG) is taken back to parts, the take going on,
+  and kept so for the card (`CardAnswer.refutedBy`). The service makes the part being
   written the `activeFile` (the recordings screen leaves it alone, and the notification names
   it); the list shows each part as a recording; the message after the take names what is there
   (`StopReport.parts`: an earlier part may have been renamed or deleted meanwhile). Renaming a

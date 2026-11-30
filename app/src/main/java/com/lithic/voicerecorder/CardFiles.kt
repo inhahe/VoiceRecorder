@@ -141,10 +141,16 @@ object CardFiles {
      * too full to take the bytes would refuse for that reason. Null if the try isn't made (not
      * allowed, or the length unreadable), leaving the file alone, or fails other than as FAT32
      * refuses ([refusedForSize]): that says nothing of the card. A file the try grew and can't put
-     * back throws: what is written next would stop short of its end, leaving the take a tail of
-     * stray bytes. One that didn't grow (the try refused) is left as it is, not set again.
+     * back is handed to [stuck], which throws unless the caller can live with the stray bytes
+     * (what is written next stopping short of them, an MP4's take would end in them). One that
+     * didn't grow (the try refused) is left as it is, not set again.
      */
-    fun canGrowPast(f: RandomAccessFile, limit: Long, mayGrowBy: (Long) -> Boolean): Boolean? {
+    fun canGrowPast(
+        f: RandomAccessFile,
+        limit: Long,
+        stuck: (IOException) -> Unit = { throw it },
+        mayGrowBy: (Long) -> Boolean,
+    ): Boolean? {
         val length = try {
             f.length()
         } catch (_: IOException) {
@@ -158,9 +164,14 @@ object CardFiles {
             // FAT32's refusal; any other (the card failing) says nothing of the card.
             if (refusedForSize(e)) false else null
         }
-        // Back as it was, if it isn't (a length that can't be read is taken as grown); throws if
-        // it can't be: the file must not be left grown.
-        if (runCatching { f.length() }.getOrNull() != length) f.setLength(length)
+        // Back as it was, if it isn't (a length that can't be read is taken as grown).
+        if (runCatching { f.length() }.getOrNull() != length) {
+            try {
+                f.setLength(length)
+            } catch (e: IOException) {
+                stuck(e)
+            }
+        }
         return grew
     }
 
@@ -173,12 +184,13 @@ object CardFiles {
 }
 
 /**
- * What a take's files (the MP4 and the WAV alike) know of whether their card holds files of
- * 4 GiB or more ([CardFiles]): [bigFiles] from the start if the card's answer was remembered or
- * its mount says, else null until a file about to reach 4 GiB has been tried, when [learnt] is
- * told (and [remember] keeps it, for the card's later takes); a try that can't tell says why
- * ([couldNotTell], to [noAnswer]). [from] says how the take started out knowing what it did, for
- * the log. Thread-safe: the encoder's and the capture thread both ask.
+ * What a take's files know of whether their card holds files of 4 GiB or more ([CardFiles]),
+ * shared by all of them (the video recorder's MP4 and WAV): [bigFiles] from the start if the
+ * card's answer was remembered or its mount says, else null until a file about to reach 4 GiB
+ * has been tried, when [learnt] is told (and [remember] keeps it, for the card's later takes); a
+ * try that can't tell says why ([couldNotTell], to [noAnswer]). A yes a file's refusal belies is
+ * taken back ([refutedBy]). [from] says how the take started out knowing what it did, for the
+ * log. Thread-safe: the threads that write the take's files may each ask and tell.
  */
 class CardAnswer(
     initial: Boolean?,
@@ -195,8 +207,25 @@ class CardAnswer(
     fun learnt(big: Boolean) {
         if (bigFiles != null) return
         bigFiles = big
-        // Keeping it for later takes is a convenience: a take mustn't fail over it (this may run
-        // on the thread that writes its MP4).
+        keep(big)
+    }
+
+    /**
+     * Takes back a yes that [error] belies: a file on the card refused to grow past FAT32's size
+     * (EFBIG, [CardFiles.refusedForSize], anywhere among its causes). The card holds no big files
+     * after all, for this take and, kept so, its later ones. Whether that was the case: once.
+     */
+    @Synchronized
+    fun refutedBy(error: Throwable): Boolean {
+        if (bigFiles != true) return false
+        if (generateSequence(error) { it.cause }.none { it is IOException && CardFiles.refusedForSize(it) }) return false
+        bigFiles = false
+        keep(false)
+        return true
+    }
+
+    /** Keeps [big] for later takes: a convenience, which a take mustn't fail over (it runs on a thread that writes it). */
+    private fun keep(big: Boolean) {
         try {
             remember(big)
         } catch (_: Exception) {

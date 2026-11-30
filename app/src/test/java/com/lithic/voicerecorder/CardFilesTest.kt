@@ -1,6 +1,7 @@
 package com.lithic.voicerecorder
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -195,6 +196,16 @@ class CardFilesTest {
     }
 
     @Test
+    fun aCallerThatCanLiveWithAFileLeftGrownGetsTheAnswer() {
+        // A WAV's part, grown by less than a frame: the next write covers it.
+        watched(failBack = true).use { f ->
+            var stuck: IOException? = null
+            assertEquals(true, CardFiles.canGrowPast(f, limit = 5000, stuck = { stuck = it }) { true })
+            assertTrue(stuck != null)
+        }
+    }
+
+    @Test
     fun aFileThatCantBePutBackFailsTheTry() {
         watched(failBack = true).use { f ->
             val error = runCatching { CardFiles.canGrowPast(f, limit = 5000) { true } }.exceptionOrNull()
@@ -307,6 +318,29 @@ class CardFilesTest {
         card.learnt(false) // the take's other file, later: the first answer stands
         assertEquals(true, card.bigFiles)
         assertEquals(listOf(true), remembered)
+    }
+
+    private val efbig = IOException("write failed: EFBIG (File too large)")
+
+    @Test
+    fun aYesBeliedByARefusalIsTakenBack() {
+        val remembered = ArrayList<Boolean>()
+        val card = CardAnswer(true) { remembered.add(it) }
+        // As the MP4's writing hands it on: the refusal as the cause.
+        assertTrue(card.refutedBy(IOException("write failed: EFBIG (File too large)", efbig)))
+        assertEquals(false, card.bigFiles)
+        assertEquals(listOf(false), remembered)
+        assertFalse("once", card.refutedBy(efbig))
+    }
+
+    @Test
+    fun onlyARefusalOfTheSizeBeliesAYes() {
+        val card = CardAnswer(true)
+        assertFalse(card.refutedBy(IOException("write failed: EIO (I/O error)")))
+        assertEquals(true, card.bigFiles)
+        // Nor is a no, or a card not known yet, taken for a yes to take back.
+        assertFalse(CardAnswer(null).refutedBy(efbig))
+        assertFalse(CardAnswer(false).refutedBy(efbig))
     }
 
     @Test
