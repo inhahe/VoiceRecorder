@@ -1,0 +1,1 @@
+Setting up: coming back from the All files access screen doesn't offer it again at once, a phone without such a screen goes on to the folder step, and a settings screen the phone won't open no longer crashes the app.
