@@ -42,14 +42,15 @@ class PartialRecordingTest {
         val bytes = file.readBytes()
         assertEquals("RIFF", String(bytes, 0, 4, Charsets.US_ASCII))
         assertEquals("WAVE", String(bytes, 8, 4, Charsets.US_ASCII))
-        assertEquals("fmt ", String(bytes, 12, 4, Charsets.US_ASCII))
-        assertEquals("data", String(bytes, 36, 4, Charsets.US_ASCII))
-        val b = ByteBuffer.wrap(bytes, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals("JUNK", String(bytes, 12, 4, Charsets.US_ASCII)) // held for RF64's ds64
+        assertEquals("fmt ", String(bytes, 48, 4, Charsets.US_ASCII))
+        assertEquals("data", String(bytes, 72, 4, Charsets.US_ASCII))
+        val b = ByteBuffer.wrap(bytes, 0, 80).order(ByteOrder.LITTLE_ENDIAN)
         return Header(
             riffSize = b.getInt(4).toLong() and 0xFFFFFFFFL,
-            dataSize = b.getInt(40).toLong() and 0xFFFFFFFFL,
-            channels = b.getShort(22).toInt(),
-            rate = b.getInt(24),
+            dataSize = b.getInt(76).toLong() and 0xFFFFFFFFL,
+            channels = b.getShort(58).toInt(),
+            rate = b.getInt(60),
         )
     }
 
@@ -62,8 +63,8 @@ class PartialRecordingTest {
 
         assertSame("the capture error is what gets reported", readError, reported)
         assertTrue("the partial file must survive the error", file.exists())
-        assertEquals(Header(36L + 3 * chunk.size, 3L * chunk.size, 1, 44100), header())
-        val audio = file.readBytes().copyOfRange(44, file.length().toInt())
+        assertEquals(Header(72L + 3 * chunk.size, 3L * chunk.size, 1, 44100), header())
+        val audio = file.readBytes().copyOfRange(80, file.length().toInt())
         assertArrayEquals(chunk + chunk + chunk, audio)
     }
 
@@ -78,7 +79,7 @@ class PartialRecordingTest {
         val enc = startedWav()
         enc.encode(chunk, chunk.size)
         assertNull(endTake(enc, null, capturedBytes = chunk.size.toLong()))
-        assertEquals(Header(36L + chunk.size, chunk.size.toLong(), 1, 44100), header())
+        assertEquals(Header(72L + chunk.size, chunk.size.toLong(), 1, 44100), header())
     }
 
     @Test fun `a failure to finish never deletes the file`() {
@@ -112,7 +113,7 @@ class PartialRecordingTest {
         repeat(2) { enc.encode(chunk, chunk.size) }
         try {
             assertEquals(Header(0xFFFFFFFFL, 0xFFFFFFFFL, 1, 44100), header())
-            assertEquals(44L + 2 * chunk.size, file.length())
+            assertEquals(80L + 2 * chunk.size, file.length())
         } finally {
             enc.abort() // release the handle so the temporary folder can be cleaned up
         }
@@ -124,12 +125,12 @@ class PartialRecordingTest {
         stereo.encode(chunk, chunk.size)
         stereo.finish()
         val bytes = file.readBytes()
-        val b = ByteBuffer.wrap(bytes, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(2, b.getShort(22).toInt())
-        assertEquals(48000, b.getInt(24))
-        assertEquals(48000 * 4, b.getInt(28)) // byte rate
-        assertEquals(4, b.getShort(32).toInt()) // block align
-        assertEquals(16, b.getShort(34).toInt()) // bits per sample
+        val b = ByteBuffer.wrap(bytes, 0, 80).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(2, b.getShort(58).toInt())
+        assertEquals(48000, b.getInt(60))
+        assertEquals(48000 * 4, b.getInt(64)) // byte rate
+        assertEquals(4, b.getShort(68).toInt()) // block align
+        assertEquals(16, b.getShort(70).toInt()) // bits per sample
     }
 
     private class FakeEncoder(private val finishError: Throwable? = null) : PcmEncoder {

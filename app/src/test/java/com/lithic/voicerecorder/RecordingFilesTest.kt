@@ -223,6 +223,29 @@ class RecordingFilesTest {
         assertEquals(500L, RecordingFiles.wavDurationMs(f))
     }
 
+    /** [f]'s header replaced by the app's RF64 one for [claimedBytes] of sound, the ds64 data size then set to [ds64Bytes]. */
+    private fun asRf64(f: File, claimedBytes: Long, ds64Bytes: Long = claimedBytes) {
+        val header = WavPcmEncoder(AudioFormatSpec(AudioFormat.WAV, 16000, 0, 1), f).header(claimedBytes)
+        java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(28, ds64Bytes)
+        RandomAccessFile(f, "rw").use { it.seek(0); it.write(header) }
+    }
+
+    @Test
+    fun an_rf64_wav_is_measured_from_its_ds64_size() {
+        // Two seconds there, the ds64 chunk saying one: past 4 GiB, that size is the true one.
+        val f = wav("long.wav", 16000, 2.0, finish = true)
+        asRf64(f, claimedBytes = 5_000_000_000L, ds64Bytes = 32_000L)
+        assertEquals("RF64", String(f.readBytes(), 0, 4, Charsets.US_ASCII))
+        assertEquals(1000L, RecordingFiles.wavDurationMs(f))
+    }
+
+    @Test
+    fun an_rf64_wav_claiming_more_than_is_there_is_measured_to_the_end() {
+        val f = wav("cut-long.wav", 16000, 2.0, finish = true)
+        asRf64(f, claimedBytes = 5_000_000_000L)
+        assertEquals(2000L, RecordingFiles.wavDurationMs(f))
+    }
+
     @Test
     fun what_isnt_a_wav_has_no_wav_length() {
         assertNull(RecordingFiles.wavDurationMs(file("junk.wav", bytes = 100)))

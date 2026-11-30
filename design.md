@@ -385,8 +385,10 @@ audio could vanish over a read error in its last second.
   reaches `MediaMuxer.stop()`, even after a codec failure. That call writes the MP4 index, and
   without it nothing captured would play.
 - **A WAV survives never being finished.** Its header is written complete at `start()`, with both
-  sizes set to 0xFFFFFFFF ("unknown"), and filled in at `finish()` (left unknown past 4 GiB, which
-  32-bit sizes can't say: see `known-issues.md`). A take cut off by the app being
+  sizes set to 0xFFFFFFFF ("unknown"), and filled in at `finish()`. Past 4 GiB, which RIFF's
+  32-bit sizes can't say, the file is finished as RF64 (EBU Tech 3306): `RF64` for `RIFF`, and the
+  `JUNK` chunk the header holds for the purpose turned into a `ds64` chunk with the 64-bit sizes,
+  which ffmpeg, libsndfile, Media3 and `WavLayout` read. A take cut off by the app being
   killed therefore still opens, because ffmpeg and libsndfile read the unknown sizes as "to the end
   of the file". The 44 zero bytes that used to sit there aren't recognised as WAV at all. A size of
   0 wouldn't do as the marker: libsndfile reads that as an empty file.

@@ -1,0 +1,1 @@
+A WAV longer than 4 GB (six hours at 48 kHz stereo) is now written as RF64, the long-file form of WAV, which the app's own player, ffmpeg, Audacity and most editors read to its end.
