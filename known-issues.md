@@ -349,6 +349,16 @@ such a copy. The fix: collect the Gradle dependencies' licenses with the AboutLi
 (free software, no Google libraries) and show them on an "Open-source licenses" screen. Found
 by the code review of the F-Droid preparation, 2026-10-29.
 
+## A WAV past 4 GiB from before 0.19.1 plays only its first 4 GiB in the app
+Before 0.19.1 a WAV took a 44-byte header, its sizes left unknown (0xFFFFFFFF) until the take
+finished, and a take past 4 GiB was finished with sizes that wrapped. The app's player (Media3)
+and libsndfile (Audacity) read 0xFFFFFFFF as a size and stop there, 6 h 12 min into 48 kHz
+stereo; ffmpeg reads on. The list now says the same length the player plays (`WavLayout`). Such
+a file has no room for RF64's `ds64` chunk before its samples: making it whole means writing it
+anew, the samples moved 36 bytes on. Open for a decision (asked 2026-11-29): whether the app
+should offer that, for a kind of file that only a take of six hours or more in an old version
+made.
+
 ## A WAV on a FAT32 card stops at 4 GiB
 Past 4 GiB (6 h 12 min at 48 kHz stereo 16-bit, 3 h 6 min at 96 kHz) a WAV is finished as RF64
 (`WavPcmEncoder.header()`), one file however long. But FAT32, which SD cards of 32 GB and less

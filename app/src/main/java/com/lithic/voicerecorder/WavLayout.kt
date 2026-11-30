@@ -5,11 +5,12 @@ import java.io.IOException
 import java.io.RandomAccessFile
 
 /**
- * How long a PCM WAV plays, read from its header, for the recordings list. A data size left
- * unknown (0xFFFFFFFF: what this app writes until a take finishes, so one cut off by the app being
- * killed still has it), or one larger than the file, counts as "to the end of the file", in whole
- * frames, which is what ffmpeg and libsndfile do with such a file. An RF64 file (past 4 GiB) has
- * its true size in its `ds64` chunk.
+ * How long a PCM WAV plays in the app's player (Media3), read from its header, for the recordings
+ * list. A data size larger than the file counts as "to the end of the file", in whole frames; so
+ * does one left unknown (0xFFFFFFFF: what this app writes until a take finishes, so one cut off
+ * by the app being killed still has it), but no further than that size says: past 4 GiB the
+ * player stops there (a WAV from before the app wrote RF64; ffmpeg reads on). An RF64 file has
+ * its true size in its `ds64` chunk. See [playableBytes].
  *
  * @property byteRate the bytes of samples a second.
  * @property dataBytes how many bytes of samples are there to play, in whole frames.
@@ -50,10 +51,8 @@ data class WavLayout(
                     when {
                         id == "data" -> {
                             if (byteRate <= 0 || blockAlign <= 0) return null
-                            val start = at + 8
-                            val declared = if (size == UNKNOWN_SIZE && ds64Data >= 0) ds64Data else size
-                            val claimed = if (declared == UNKNOWN_SIZE || start + declared > length) length - start else declared
-                            return WavLayout(byteRate, claimed / blockAlign * blockAlign)
+                            val playable = playableBytes(at + 8, length, size, ds64Data)
+                            return WavLayout(byteRate, playable / blockAlign * blockAlign)
                         }
                         size == UNKNOWN_SIZE -> return null // only the data chunk can run to the end
                         id == "ds64" && size >= 16 -> {
@@ -76,6 +75,19 @@ data class WavLayout(
             } finally {
                 f.close()
             }
+        }
+
+        /**
+         * How many bytes of samples a player reads from a data chunk starting at [start] in a
+         * file [fileLength] long: its own 32-bit [size], or, when that says "see `ds64`"
+         * (0xFFFFFFFF in an RF64 file), the `ds64` chunk's [ds64Data] (-1 if there is none); no
+         * more than the file holds. A `ds64` size that can't be (negative, read as unsigned) counts
+         * as none. Done without adding to [start], which a damaged 64-bit size would overflow.
+         */
+        internal fun playableBytes(start: Long, fileLength: Long, size: Long, ds64Data: Long): Long {
+            val there = fileLength - start
+            val declared = if (size == UNKNOWN_SIZE && ds64Data >= 0) ds64Data else size
+            return if (declared > there) there else declared
         }
 
         private fun le64(b: ByteArray, at: Int): Long = le32(b, at) or (le32(b, at + 4) shl 32)

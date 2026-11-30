@@ -129,6 +129,12 @@ class PartialRecordingTest {
         }
     }
 
+    @Test fun `a limit past what RIFF can say is refused`() {
+        // RIFF headers past 32 bits would have wrapped sizes.
+        assertTrue(runCatching { WavPcmEncoder(spec, file, riffLimit = WavPcmEncoder.RIFF_LIMIT + 1) }.isFailure)
+        assertTrue(runCatching { WavPcmEncoder(spec, file, riffLimit = -1) }.isFailure)
+    }
+
     @Test fun `below the limit a WAV cut off keeps its sizes unknown`() {
         val enc = WavPcmEncoder(spec, file, riffLimit = 1_000_000)
         enc.start()

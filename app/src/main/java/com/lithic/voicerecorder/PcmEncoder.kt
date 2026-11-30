@@ -84,24 +84,35 @@ object PcmEncoderFactory {
  * every second of sound ([keepHeaderCurrent]): a take cut off past 4 GiB is RF64 already, all but
  * its last second.
  *
- * @param riffLimit the largest size RIFF's 32-bit fields can say, past which the file is RF64;
- *   smaller only in tests, which can't write 4 GiB.
+ * @param riffLimit the largest size RIFF's 32-bit fields can say, past which the file is RF64:
+ *   [RIFF_LIMIT], or less in the tests, which can't write 4 GiB.
  */
-class WavPcmEncoder(
+class WavPcmEncoder internal constructor(
     private val spec: AudioFormatSpec,
     private val outputFile: File,
-    private val riffLimit: Long = RIFF_LIMIT,
+    private val riffLimit: Long,
 ) : PcmEncoder {
+
+    constructor(spec: AudioFormatSpec, outputFile: File) : this(spec, outputFile, RIFF_LIMIT)
+
+    init {
+        // More than 32 bits can say, and a RIFF header's sizes would wrap.
+        require(riffLimit in 0..RIFF_LIMIT) { "riffLimit $riffLimit is past what RIFF can say" }
+    }
 
     private var raf: RandomAccessFile? = null
 
+    /** One frame's bytes, all channels. */
+    private val blockAlign = spec.channels * BITS_PER_SAMPLE / 8
+
+    /** Bytes of sound a second: the `fmt ` chunk's byte rate, and how often the header is kept current. */
+    private val byteRate = spec.sampleRate.toLong() * blockAlign
+
     /** Bytes of samples written so far. */
-    private var dataBytes = 0L
+    private var written = 0L
 
-    /** [dataBytes] when the header last said them (RF64, past 4 GiB); -1 while it says "unknown". */
+    /** [written] when the header last said it (RF64, past 4 GiB); -1 while it says "unknown". */
     private var headerSays = -1L
-
-    private val bytesPerSecond = spec.sampleRate.toLong() * spec.channels * BITS_PER_SAMPLE / 8
 
     override fun start() {
         val f = RandomAccessFile(outputFile, "rw")
@@ -113,7 +124,7 @@ class WavPcmEncoder(
     override fun encode(data: ByteArray, len: Int) {
         val f = raf ?: return
         f.write(data, 0, len)
-        dataBytes += len
+        written += len
         keepHeaderCurrent(f)
     }
 
@@ -122,20 +133,23 @@ class WavPcmEncoder(
      * behind: there the unknown sizes no longer reach the end. Below it they stand.
      */
     private fun keepHeaderCurrent(f: RandomAccessFile) {
-        if (dataBytes + HEADER_BYTES - 8 <= riffLimit) return
-        if (headerSays >= 0 && dataBytes - headerSays < bytesPerSecond) return
+        if (!needsRf64(written)) return
+        if (headerSays >= 0 && written - headerSays < byteRate) return
         f.seek(0)
-        f.write(header(dataBytes))
-        f.seek(HEADER_BYTES + dataBytes)
-        headerSays = dataBytes
+        f.write(header(written))
+        f.seek(HEADER_BYTES + written)
+        headerSays = written
     }
+
+    /** Whether [dataBytes] of samples make the file too large for RIFF's sizes: RF64. */
+    private fun needsRf64(dataBytes: Long): Boolean = dataBytes + HEADER_BYTES - 8 > riffLimit
 
     override fun finish() {
         val f = raf ?: return
         try {
-            val dataBytes = f.length() - HEADER_BYTES
+            // The file's own length, not [written]: what really reached the file.
             f.seek(0)
-            f.write(header(dataBytes))
+            f.write(header(f.length() - HEADER_BYTES))
         } finally {
             f.close()
             raf = null
@@ -164,9 +178,8 @@ class WavPcmEncoder(
      * written in one call, so it is never left half-updated.
      */
     internal fun header(dataBytes: Long?): ByteArray {
-        val blockAlign = spec.channels * BITS_PER_SAMPLE / 8
         val riffSize = dataBytes?.let { it + HEADER_BYTES - 8 }
-        val rf64 = riffSize != null && riffSize > riffLimit
+        val rf64 = dataBytes != null && needsRf64(dataBytes)
         return ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply {
             put((if (rf64) "RF64" else "RIFF").toByteArray(Charsets.US_ASCII))
             putInt(if (riffSize == null || rf64) UNKNOWN_SIZE else riffSize.toInt())
@@ -186,7 +199,7 @@ class WavPcmEncoder(
             putShort(1) // PCM
             putShort(spec.channels.toShort())
             putInt(spec.sampleRate)
-            putInt(spec.sampleRate * blockAlign) // byte rate
+            putInt(byteRate.toInt())
             putShort(blockAlign.toShort())
             putShort(BITS_PER_SAMPLE.toShort())
             put("data".toByteArray(Charsets.US_ASCII))

@@ -1,0 +1,1 @@
+The recordings list shows a WAV's length as the player plays it, also for a damaged file and for a WAV longer than 4 GB made by an older version.

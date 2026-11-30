@@ -411,11 +411,14 @@ the screen. Each listing is numbered: an older one finishing late is dropped, an
 queued are skipped once a newer listing is asked for, so a listing after a delete or a rename
 doesn't wait behind them. Lengths are cached by path, size and time for as long as the app runs
 (`RecordingLengths`), so opening the screen again doesn't measure every file again. A WAV's comes
-from its header
-(`WavLayout`), which a take cut off by the app being killed still has, its sizes still the
-0xFFFFFFFF written at the start: read as "to the end of the file", in whole frames, which is what
-ffmpeg and libsndfile do with it. Anything else is asked of `MediaMetadataRetriever`, and a file it can't
-read shows "?". A `FileObserver` on the folder lists it again 300 ms after the last change, while
+from its header (`WavLayout`), measured as the app's player plays it. A take cut off by the app
+being killed still has its header: below 4 GiB its sizes are still the 0xFFFFFFFF written at the
+start, read as "to the end of the file", in whole frames; past 4 GiB it is RF64 already, its
+`ds64` chunk saying the sizes to within a second of the end (see *A WAV survives never being
+finished*). A size larger than the file counts as reaching its end. A WAV past 4 GiB from before
+the app wrote RF64, its size left unknown in plain RIFF, is measured to 0xFFFFFFFF bytes, where
+the player stops. Anything else is asked of `MediaMetadataRetriever`, and a file it can't read
+shows "?". A `FileObserver` on the folder lists it again 300 ms after the last change, while
 the screen is started.
 
 - **The player outlives the screen's recreation.** `RecordingsModel`, an `AndroidViewModel`, holds
@@ -495,9 +498,12 @@ the screen is started.
   rate partway through a file changes nothing. Sound heard more than a quarter of a second before
   a read (the screen was away) is skipped and the analyzer starts afresh; at most 30 s is queued.
   Paused, the controller reports nothing new, so the bars settle.
-- **A cut-off WAV plays as it is.** Media3's WAV extractor reads a data size of 0xFFFFFFFF, or one
-  larger than the file, as running to the end of the file (measured on the API 36 emulator: "Data
-  exceeds input length"), in whole frames, as `WavLayout` measures it for the list.
+- **A cut-off WAV plays as it is.** Media3's WAV extractor reads a data size larger than what the
+  file holds as running to its end (measured on the API 36 emulator: "Data exceeds input
+  length"), in whole frames, as `WavLayout` measures it for the list: so a cut-off WAV's unknown
+  size (0xFFFFFFFF) plays to the end of a file within 4 GiB, and to 4 GiB of one past it (which
+  the app writes as RF64, so that only one from before that stops short). An RF64 file plays to
+  its `ds64` size.
 - **Recently deleted.** Delete moves the recording into a hidden `.voicerecorder-trash` folder
   inside its own (`RecordingFiles.trash`), named `<time deleted, in ms>-<name>`: a rename on the
   same volume, nothing copied, and hidden, so neither this list nor media apps show it, nor the
@@ -527,12 +533,15 @@ rules (`isUnavailable`, and `stepFor`'s pause/resume table), `CaptureSourceTest`
 the audio-source mapping and its fallback, `AudioFormatSpecTest` for rate labelling, `snap()`, the
 per-format encoder mimes and the bytes/second estimate, and `PartialRecordingTest` for what a
 take that doesn't end cleanly leaves on disk (`endTake`, and the WAV header before and after
-`finish()`; `WavPcmEncoder` is plain `java.io`, so it runs there for real), `RecordingFilesTest`
-for the recordings list, the rename rules and a WAV's length (finished, cut off, and claiming more
-than is there; the trash, and what it leaves alone), `PlayerControllerTest` for the player's rules over a fake output (a pause while it opens
+`finish()`, and a take cut off past the RF64 point, put low for the test; `WavPcmEncoder` is plain
+`java.io`, so it runs there for real), `WavHeaderTest` for the header itself (RIFF, the edge, RF64
+and its `ds64`), `RecordingFilesTest` for the recordings list, the rename rules and a WAV's length
+(finished, cut off, claiming more than is there, RF64, a `ds64` size that can't be, a size left
+unknown past 4 GiB; the trash, and what it leaves alone), `PlayerControllerTest` for the player's rules over a fake output (a pause while it opens
 keeping it from starting among them), `PlaybackMeterQueueTest` for the playback spectrum's timing,
 `Pcm16Test` for every PCM encoding the player's sink may be handed, and `OpenFileTest` for reads
-surviving an interrupt. Anything worth testing
+surviving an interrupt. The tests read a WAV header through `WavFields`, which walks its chunks
+as a reader does: the one place they know its layout. Anything worth testing
 should be factored into a pure function like these rather than tested through Android classes.
 
 `SampleRateSupport` itself is deliberately *not* tested: every branch is a native probe, so there

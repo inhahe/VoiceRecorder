@@ -247,6 +247,29 @@ class RecordingFilesTest {
     }
 
     @Test
+    fun an_rf64_wav_whose_ds64_size_cant_be_is_measured_to_the_end() {
+        // Damaged or made elsewhere: a size so large that adding it to its offset wraps, and one
+        // whose top bit is set (negative, read as a Long).
+        for (bad in listOf(Long.MAX_VALUE, -1L)) {
+            val f = wav("odd-$bad.wav", 16000, 2.0, finish = true)
+            asRf64(f, claimedBytes = 5_000_000_000L, ds64Bytes = bad)
+            assertEquals(2000L, RecordingFiles.wavDurationMs(f))
+        }
+    }
+
+    @Test
+    fun an_unknown_size_reaches_no_further_than_it_says() {
+        // A WAV past 4 GiB from before the app wrote RF64: plain RIFF, its size left unknown. The
+        // player stops at 0xFFFFFFFF bytes, and the list says so; one within that reads to the end.
+        val start = 44L
+        assertEquals(0xFFFFFFFFL, WavLayout.playableBytes(start, fileLength = 5_000_000_000L, size = 0xFFFFFFFFL, ds64Data = -1))
+        assertEquals(1_000_000L - start, WavLayout.playableBytes(start, fileLength = 1_000_000L, size = 0xFFFFFFFFL, ds64Data = -1))
+        // RF64: the ds64 size, no more than the file holds.
+        assertEquals(4_999_000_000L, WavLayout.playableBytes(80, fileLength = 6_000_000_000L, size = 0xFFFFFFFFL, ds64Data = 4_999_000_000L))
+        assertEquals(6_000_000_000L - 80, WavLayout.playableBytes(80, fileLength = 6_000_000_000L, size = 0xFFFFFFFFL, ds64Data = 7_000_000_000L))
+    }
+
+    @Test
     fun what_isnt_a_wav_has_no_wav_length() {
         assertNull(RecordingFiles.wavDurationMs(file("junk.wav", bytes = 100)))
         assertNull(RecordingFiles.wavDurationMs(File(tmp.root, "missing.wav")))
