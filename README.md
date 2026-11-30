@@ -61,7 +61,7 @@ built-in directory navigator.
   while the app was in the background. WAV recordings are also written so that one cut off without
   warning, by the app being killed or the phone dying, still opens in ffmpeg- and libsndfile-based
   players and editors. A WAV longer than 4 GB (six hours at 48 kHz stereo) is written as RF64, the
-  long-file form of WAV that ffmpeg, Audacity and most editors read.
+  long-file form of WAV that ffmpeg, Audacity and most editors read, even if it is cut off.
 - **Sample-rate warning:** USB interfaces are often 48 kHz-only, so recording them at the app's
   44.1 kHz default costs a silent resample. The pre-record dialog reads what the input device
   actually supports and warns — *"USB Audio CODEC (USB) records at 48 kHz — tap to record at 48 kHz

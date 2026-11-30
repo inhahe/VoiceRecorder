@@ -389,9 +389,15 @@ audio could vanish over a read error in its last second.
   32-bit sizes can't say, the file is finished as RF64 (EBU Tech 3306): `RF64` for `RIFF`, and the
   `JUNK` chunk the header holds for the purpose turned into a `ds64` chunk with the 64-bit sizes,
   which ffmpeg, libsndfile, Media3 and `WavLayout` read. A take cut off by the app being
-  killed therefore still opens, because ffmpeg and libsndfile read the unknown sizes as "to the end
-  of the file". The 44 zero bytes that used to sit there aren't recognised as WAV at all. A size of
-  0 wouldn't do as the marker: libsndfile reads that as an empty file.
+  killed therefore still opens, because ffmpeg, libsndfile and Media3 read the unknown sizes as
+  "to the end of the file". (A header of zeros to be filled in later isn't recognised as WAV at
+  all, and a size of 0 wouldn't do as the marker: libsndfile reads that as an empty file.) Past
+  4 GiB the unknown size, 0xFFFFFFFF, is a size like any other to Media3 and libsndfile, which
+  stop there; so from there the header is rewritten as RF64 with the sizes so far, every second
+  of sound (`WavPcmEncoder.keepHeaderCurrent`), and a take cut off past 4 GiB is RF64 already,
+  all but its last second. Every WAV starts with the `JUNK` chunk that holds `ds64`'s place (it
+  must come first): readers that walk the chunks skip it, as the format asks; one that assumes
+  the 44-byte layout of the simplest WAVs misreads the app's.
 - **Cancel still discards.** `Recorder.cancel()` deletes by definition, and is only used when a
   recording fails to start.
 

@@ -119,6 +119,39 @@ class PartialRecordingTest {
         }
     }
 
+    @Test fun `a WAV cut off past 4 GiB is RF64 already, all but its last second`() {
+        // 4 GiB can't be written here: the limit is put at 10 000 bytes instead. 0.1 s chunks.
+        val enc = WavPcmEncoder(spec, file, riffLimit = 10_000)
+        enc.start()
+        try {
+            repeat(15) { enc.encode(chunk, chunk.size) }
+            // Past the limit at the second chunk (17 640 bytes), then every second of sound
+            // (88 200 bytes): last at the twelfth, 105 840.
+            val cut = WavFields.read(file.readBytes())
+            assertEquals("RF64", cut.form)
+            assertEquals(105_840L, cut.ds64Data)
+            assertEquals(105_840L / 2, cut.ds64Frames)
+            assertEquals(1_200L, WavLayout.read(file)!!.durationMs)
+            enc.finish()
+            assertEquals(15L * chunk.size, WavFields.read(file.readBytes()).ds64Data)
+        } finally {
+            enc.abort()
+        }
+    }
+
+    @Test fun `below the limit a WAV cut off keeps its sizes unknown`() {
+        val enc = WavPcmEncoder(spec, file, riffLimit = 1_000_000)
+        enc.start()
+        try {
+            repeat(15) { enc.encode(chunk, chunk.size) }
+            val cut = WavFields.read(file.readBytes())
+            assertEquals("RIFF", cut.form)
+            assertEquals(0xFFFFFFFFL, cut.dataSize)
+        } finally {
+            enc.abort()
+        }
+    }
+
     @Test fun `the header describes stereo correctly`() {
         val stereo = WavPcmEncoder(spec.copy(channels = 2, sampleRate = 48000), file)
         stereo.start()

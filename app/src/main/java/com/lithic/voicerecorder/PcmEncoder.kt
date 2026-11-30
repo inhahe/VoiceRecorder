@@ -77,15 +77,31 @@ object PcmEncoderFactory {
  * ones, or past 4 GiB as RF64's 64-bit ones ([header]).
  *
  * The up-front header is what keeps a take that never reaches [finish] readable: if the app is
- * killed or the phone dies mid-recording, ffmpeg and libsndfile read the unknown sizes as "to the
- * end of the file". The 44 zero bytes this used to start with aren't recognised as WAV at all.
+ * killed or the phone dies mid-recording, ffmpeg, libsndfile and Media3 read the unknown sizes as
+ * "to the end of the file". (A header of zeros, to be filled in later, isn't recognised as WAV at
+ * all.) Past 4 GiB that no longer does: the unknown size is a size too, 0xFFFFFFFF, and Media3 and
+ * libsndfile stop there. So from there the header is rewritten as RF64 with the sizes so far,
+ * every second of sound ([keepHeaderCurrent]): a take cut off past 4 GiB is RF64 already, all but
+ * its last second.
+ *
+ * @param riffLimit the largest size RIFF's 32-bit fields can say, past which the file is RF64;
+ *   smaller only in tests, which can't write 4 GiB.
  */
 class WavPcmEncoder(
     private val spec: AudioFormatSpec,
-    private val outputFile: File
+    private val outputFile: File,
+    private val riffLimit: Long = RIFF_LIMIT,
 ) : PcmEncoder {
 
     private var raf: RandomAccessFile? = null
+
+    /** Bytes of samples written so far. */
+    private var dataBytes = 0L
+
+    /** [dataBytes] when the header last said them (RF64, past 4 GiB); -1 while it says "unknown". */
+    private var headerSays = -1L
+
+    private val bytesPerSecond = spec.sampleRate.toLong() * spec.channels * BITS_PER_SAMPLE / 8
 
     override fun start() {
         val f = RandomAccessFile(outputFile, "rw")
@@ -95,7 +111,23 @@ class WavPcmEncoder(
     }
 
     override fun encode(data: ByteArray, len: Int) {
-        raf?.write(data, 0, len)
+        val f = raf ?: return
+        f.write(data, 0, len)
+        dataBytes += len
+        keepHeaderCurrent(f)
+    }
+
+    /**
+     * Past [riffLimit], has the header say the sizes so far, as RF64, at most a second of sound
+     * behind: there the unknown sizes no longer reach the end. Below it they stand.
+     */
+    private fun keepHeaderCurrent(f: RandomAccessFile) {
+        if (dataBytes + HEADER_BYTES - 8 <= riffLimit) return
+        if (headerSays >= 0 && dataBytes - headerSays < bytesPerSecond) return
+        f.seek(0)
+        f.write(header(dataBytes))
+        f.seek(HEADER_BYTES + dataBytes)
+        headerSays = dataBytes
     }
 
     override fun finish() {
@@ -123,16 +155,18 @@ class WavPcmEncoder(
      * The 80-byte header for [dataBytes] of PCM: `RIFF`, a `JUNK` chunk held for RF64, `fmt `,
      * `data`. While [dataBytes] isn't known yet (null), both sizes are [UNKNOWN_SIZE].
      *
-     * RIFF's sizes are 32-bit, so past 4 GiB the file is RF64 (EBU Tech 3306): `RF64` for `RIFF`,
-     * the `JUNK` chunk turned `ds64` holding the true 64-bit sizes, and both 32-bit sizes
-     * 0xFFFFFFFF. Readers of plain WAVs skip a `JUNK` chunk, so a file that never needs RF64 is an
-     * ordinary WAV. The header is built in memory and written in one call, so it is never left
-     * half-updated.
+     * RIFF's sizes are 32-bit, so past 4 GiB ([riffLimit]) the file is RF64 (EBU Tech 3306): `RF64`
+     * for `RIFF`, the `JUNK` chunk turned `ds64` holding the true 64-bit sizes, and both 32-bit
+     * sizes 0xFFFFFFFF. Readers that walk a WAV's chunks, as the format asks (ffmpeg, libsndfile,
+     * Media3, Python's `wave`), skip a `JUNK` chunk, so a file that never needs RF64 is an ordinary
+     * WAV to them; one that assumes the simplest WAV's 44-byte layout misreads it. The `ds64`
+     * chunk must come first, so its place is held in every file. The header is built in memory and
+     * written in one call, so it is never left half-updated.
      */
     internal fun header(dataBytes: Long?): ByteArray {
         val blockAlign = spec.channels * BITS_PER_SAMPLE / 8
         val riffSize = dataBytes?.let { it + HEADER_BYTES - 8 }
-        val rf64 = riffSize != null && riffSize > 0xFFFFFFFFL
+        val rf64 = riffSize != null && riffSize > riffLimit
         return ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply {
             put((if (rf64) "RF64" else "RIFF").toByteArray(Charsets.US_ASCII))
             putInt(if (riffSize == null || rf64) UNKNOWN_SIZE else riffSize.toInt())
@@ -164,13 +198,17 @@ class WavPcmEncoder(
         const val HEADER_BYTES = 80
         private const val BITS_PER_SAMPLE = 16
 
+        /** The largest size RIFF's 32-bit fields can say. */
+        const val RIFF_LIMIT = 0xFFFFFFFFL
+
         /** The `ds64` chunk's payload, and so the `JUNK` chunk's that holds its place. */
         private const val DS64_BYTES = 28
 
         /**
-         * Both size fields until [finish] knows the real ones: 0xFFFFFFFF, which ffmpeg and
-         * libsndfile read as "to the end of the file". A size of 0 would not do: libsndfile reads
-         * that as an empty file.
+         * 0xFFFFFFFF, in both 32-bit size fields: while the sizes aren't known, "unknown", which
+         * ffmpeg, libsndfile and Media3 read as "to the end of the file" (a size of 0 would not
+         * do: libsndfile reads that as an empty file); and in an RF64 file, for good, "see
+         * `ds64`".
          */
         private const val UNKNOWN_SIZE = -1
     }

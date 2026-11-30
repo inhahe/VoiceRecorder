@@ -1,0 +1,1 @@
+A WAV recording cut off past 4 GB (by the app being killed, or the battery dying) is now RF64 already, so the app's own player, Audacity and other editors read it to within a second of its end, not only its first 4 GB.
