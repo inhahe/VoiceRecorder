@@ -72,22 +72,13 @@ object CardFiles {
     }
 
     /**
-     * What a take in [dir] (a canonical path on a removable card of [totalBytes]) starts out
-     * knowing of the card: what its mount in [mountInfo] says, else what [remembered] has under
-     * its [memoryKey] from an earlier take (a no remembered outranking the mount's yes), else
-     * nothing yet. What the take then finds is handed
-     * to [learnt] with that key, to keep under it; null if it has none, when the card finds out
-     * afresh each take. A try that can't tell tells [noAnswer] why.
+     * What is known of the card [dir] is on (a canonical path on a removable card of
+     * [totalBytes]) before a take: what its mount in [mountInfo] says, else what [remembered] has
+     * under its [memoryKey] from an earlier take (a no remembered outranking the mount's yes),
+     * else nothing yet. For a take ([answerFor]) and the settings screen alike.
      */
-    fun answerFor(
-        dir: String,
-        totalBytes: Long,
-        mountInfo: String?,
-        remembered: (key: String) -> Boolean?,
-        noAnswer: (why: String) -> Unit = {},
-        learnt: (key: String?, bigFiles: Boolean) -> Unit,
-    ): CardAnswer {
-        val id = volumeId(dir) ?: return CardAnswer(null, "no volume id in $dir: to be tried", noAnswer) { learnt(null, it) }
+    fun knownOf(dir: String, totalBytes: Long, mountInfo: String?, remembered: (key: String) -> Boolean?): CardKnown {
+        val id = volumeId(dir) ?: return CardKnown(null, null, null, null, CardKnown.Source.NONE, "no volume id in $dir: to be tried")
         val type = mountInfo?.let { typeFromMountInfo(it, id) }
         val mounted = holdsBigFiles(type)
         val key = memoryKey(id, totalBytes)
@@ -95,18 +86,47 @@ object CardFiles {
         // its storage layer); the mount's no, a yes remembered.
         val memory = if (mounted != false && key != null) remembered(key) else null
         val refused = memory == false && mounted == true
-        val from = when {
-            refused -> "its mount says $type, but a take found it refuses files of 4 GiB (remembered under $key)"
-            mounted != null -> "its mount says $type"
-            memory != null -> "remembered under $key"
-            else -> "its mount says ${type ?: if (mountInfo == null) "nothing (unreadable)" else "nothing"}: to be tried" +
+        val source = when {
+            refused -> CardKnown.Source.REFUSED
+            mounted != null -> CardKnown.Source.MOUNT
+            memory != null -> CardKnown.Source.MEMORY
+            else -> CardKnown.Source.NONE
+        }
+        val log = when (source) {
+            CardKnown.Source.REFUSED -> "its mount says $type, but a take found it refuses files of 4 GiB (remembered under $key)"
+            CardKnown.Source.MOUNT -> "its mount says $type"
+            CardKnown.Source.MEMORY -> "remembered under $key"
+            CardKnown.Source.NONE -> "its mount says ${type ?: if (mountInfo == null) "nothing (unreadable)" else "nothing"}: to be tried" +
                 when {
                     key != null -> ""
                     totalBytes <= 0 -> ", and not remembered (its size unreadable)"
                     else -> ", and not remembered ($id isn't a serial)"
                 }
         }
-        return CardAnswer(if (refused) false else mounted ?: memory, from, noAnswer) { learnt(key, it) }
+        return CardKnown(id, type, key, if (refused) false else mounted ?: memory, source, log)
+    }
+
+    /**
+     * What a take starts out [known]ing of its card ([knownOf]), shared by its files. What the take
+     * then finds is handed to [learnt] with the card's [CardKnown.key], to keep under it; null if
+     * it has none, when the card finds out afresh each take. A try that can't tell tells
+     * [noAnswer] why.
+     */
+    fun answerFor(
+        known: CardKnown,
+        noAnswer: (why: String) -> Unit = {},
+        learnt: (key: String?, bigFiles: Boolean) -> Unit,
+    ): CardAnswer = CardAnswer(known.bigFiles, known.log, noAnswer) { learnt(known.key, it) }
+
+    /**
+     * The file system [type] as a person would name it: `vfat` is FAT32 (or FAT16 on a small
+     * card, which holds no file of 4 GiB either), `exfat` exFAT; others as they are.
+     */
+    fun typeName(type: String): String = when (type.lowercase()) {
+        "vfat", "msdos", "fat", "fat32" -> "FAT32"
+        "exfat", "texfat" -> "exFAT"
+        "ntfs", "ntfs3" -> "NTFS"
+        else -> type
     }
 
     /**
@@ -186,6 +206,32 @@ object CardFiles {
      */
     internal fun refusedForSize(e: IOException): Boolean =
         e.message?.let { "EFBIG" in it || "File too large" in it } == true
+}
+
+/**
+ * What is known of a card before a take ([CardFiles.knownOf]): whether it holds files of 4 GiB
+ * ([bigFiles], null if not known) and how that is known ([source]), from its volume [id], what its
+ * mount says ([type]), and the [key] a take's finding is kept under ([CardFiles.memoryKey], null
+ * if it can't be). [log] says it all in a line.
+ */
+class CardKnown(
+    val id: String?,
+    val type: String?,
+    val key: String?,
+    val bigFiles: Boolean?,
+    val source: Source,
+    val log: String,
+) {
+    enum class Source {
+        /** Its mount says. */
+        MOUNT,
+        /** An earlier take found out. */
+        MEMORY,
+        /** Its mount says it holds big files, but an earlier take was refused one. */
+        REFUSED,
+        /** Not known: the first take to reach 4 GiB finds out. */
+        NONE,
+    }
 }
 
 /**

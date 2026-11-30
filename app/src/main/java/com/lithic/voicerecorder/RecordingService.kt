@@ -173,18 +173,19 @@ class RecordingService : Service() {
      * a removable card.
      */
     private fun cardAnswerFor(dir: File): CardAnswer? {
-        if (!StorageUtil.onRemovableStorage(dir)) return null
-        val path = try { dir.canonicalPath } catch (_: java.io.IOException) { dir.absolutePath }
         val settings = Settings(this)
-        val card = CardFiles.answerFor(
-            path, dir.totalSpace, CardFiles.readMountInfo(), settings::cardBigFiles,
-            noAnswer = { why -> android.util.Log.i(LOG_TAG, "Card at $path: a try couldn't tell ($why); the take splits as on FAT32") },
+        val known = StorageUtil.cardKnown(dir, settings) ?: return null
+        val card = known.id ?: dir.path
+        val answer = CardFiles.answerFor(
+            known,
+            noAnswer = { why -> android.util.Log.i(LOG_TAG, "Card $card: a try couldn't tell ($why); the take splits as on FAT32") },
         ) { key, big ->
-            android.util.Log.i(LOG_TAG, "Card at $path: a try found that it ${if (big) "holds" else "can't hold"} files of 4 GiB")
+            android.util.Log.i(LOG_TAG, "Card $card: found that it ${if (big) "holds" else "can't hold"} files of 4 GiB")
             if (key != null) settings.rememberCard(key, big)
         }
-        android.util.Log.i(LOG_TAG, "Take on the card at $path: big files ${card.bigFiles ?: "not known"}; ${card.from}")
-        return card
+        // Phone checks read this, or the settings screen's SD card row.
+        android.util.Log.i(LOG_TAG, "Take on card $card: big files ${answer.bigFiles ?: "not known"}; ${answer.from}")
+        return answer
     }
 
     /**

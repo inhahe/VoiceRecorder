@@ -413,7 +413,8 @@ audio could vanish over a read error in its last second.
   found (`Settings.cardBigFiles`, kept under the card's file-system serial and its size,
   `CardFiles.memoryKey`: a yes remembered for the wrong card would run a FAT32 card's take into
   4 GiB, so a volume named without a serial, `public:179,65`, isn't remembered; the log,
-  `adb logcat -s VoiceRecorder`, says which way a take knew); failing that, as the first part is about to
+  `adb logcat -s VoiceRecorder`, says which way a take knew, and so, without adb, does Settings ›
+  *SD card*, which can forget a take's finding: `CardFiles.knownOf`, `CardLabels`); failing that, as the first part is about to
   reach 4 GiB less its header, by trying the card: the file made a byte longer than FAT32 holds,
   for a moment, its length read back, then put back (`WavPcmEncoder.canGrowPastFat32`,
   `CardFiles.canGrowPast`; not on a card too full for it, and only EFBIG counts as FAT32's

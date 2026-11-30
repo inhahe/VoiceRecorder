@@ -16,6 +16,18 @@ object StorageUtil {
         false // not on shared storage at all
     }
 
+    /**
+     * What is known of whether the card [dir] is on holds files of 4 GiB ([CardFiles.knownOf]),
+     * for a take there or the settings screen; null if [dir] isn't on a removable card. [dir]
+     * needn't exist yet: its nearest folder that does stands for it, on the same card.
+     */
+    fun cardKnown(dir: File, settings: Settings): CardKnown? {
+        if (!onRemovableStorage(dir)) return null
+        val there = generateSequence(dir.absoluteFile) { it.parentFile }.firstOrNull { it.exists() } ?: dir
+        val path = try { there.canonicalPath } catch (_: java.io.IOException) { there.absolutePath }
+        return CardFiles.knownOf(path, there.totalSpace, CardFiles.readMountInfo(), settings::cardBigFiles)
+    }
+
     /** Free bytes available on the filesystem backing [dir]. Returns 0 if it can't be read. */
     fun freeBytes(dir: File): Long = try {
         val probe = firstExistingAncestor(dir)

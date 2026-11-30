@@ -229,7 +229,7 @@ class CardFilesTest {
      */
     private fun answerFor(dir: String, mountInfo: String?, remembered: Boolean?, totalBytes: Long = size): CardAnswer {
         remembered?.let { memory["1234-ABCD/$size"] = it }
-        return CardFiles.answerFor(dir, totalBytes, mountInfo, memory::get) { key, big ->
+        return CardFiles.answerFor(CardFiles.knownOf(dir, totalBytes, mountInfo, memory::get)) { key, big ->
             kept.add("$key=$big")
             if (key != null) memory[key] = big
         }
@@ -319,6 +319,37 @@ class CardFilesTest {
         assertNull(got.bigFiles)
         got.learnt(false)
         assertEquals(listOf("null=false"), kept)
+    }
+
+    @Test
+    fun whatIsKnownSaysHowItIsKnown() {
+        fun known(mountInfo: String?, remembered: Boolean?, dir: String = "/storage/1234-ABCD/Movies"): CardKnown {
+            remembered?.let { memory["1234-ABCD/$size"] = it } ?: memory.clear()
+            return CardFiles.knownOf(dir, size, mountInfo, memory::get)
+        }
+        known(card("exfat"), null).let {
+            assertEquals(CardKnown.Source.MOUNT, it.source)
+            assertEquals("exfat", it.type)
+            assertEquals("1234-ABCD/$size", it.key)
+        }
+        assertEquals(CardKnown.Source.MEMORY, known(null, true).source)
+        assertEquals(CardKnown.Source.REFUSED, known(card("exfat"), false).source)
+        known(null, null).let {
+            assertEquals(CardKnown.Source.NONE, it.source)
+            assertNull(it.bigFiles)
+        }
+        known(null, null, dir = "/mnt/media_rw/1234-ABCD").let {
+            assertEquals(CardKnown.Source.NONE, it.source)
+            assertNull(it.id)
+            assertNull(it.key)
+        }
+    }
+
+    @Test
+    fun fileSystemsAreNamedAsPeopleNameThem() {
+        assertEquals("FAT32", CardFiles.typeName("vfat"))
+        assertEquals("exFAT", CardFiles.typeName("exfat"))
+        assertEquals("ext4", CardFiles.typeName("ext4"))
     }
 
     @Test

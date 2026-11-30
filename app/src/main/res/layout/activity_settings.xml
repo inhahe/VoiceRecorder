@@ -172,6 +172,32 @@
                 android:fontFamily="monospace" />
         </LinearLayout>
 
+        <!-- What the app knows of the save folder's card -->
+        <LinearLayout
+            android:id="@+id/settingCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="?attr/selectableItemBackground"
+            android:paddingVertical="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/setting_card"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/valueCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text=""
+                android:textColor="@color/dim_text"
+                android:textSize="13sp" />
+        </LinearLayout>
+
         <!-- Filename pattern -->
         <LinearLayout
             android:id="@+id/settingFilename"

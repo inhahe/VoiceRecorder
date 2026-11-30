@@ -1,0 +1,1 @@
+Settings has a new row, SD card: it says whether the save folder's card can hold a WAV past 4 GB, and how the app knows (what Android says of the card, or what an earlier take found), and can forget what a take found. Long WAV takes on a card are checked at 4 GB, and recording no longer waits for the encoder or the card, in any format.

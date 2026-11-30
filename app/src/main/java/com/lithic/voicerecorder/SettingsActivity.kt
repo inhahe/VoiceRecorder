@@ -42,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
         setupChannels()
         setupCaptureSource()
         setupFolder()
+        setupCard()
         setupFilename()
         setupReuseName()
         setupRecentNames()
@@ -143,6 +144,15 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /** What the app knows of the save folder's card ([StorageUtil.cardKnown]). */
+    private fun cardKnown(): CardKnown? = StorageUtil.cardKnown(settings.saveDirectoryFile(), settings)
+
+    private fun setupCard() {
+        binding.settingCard.setOnClickListener {
+            CardLabels.offerToForget(this, cardKnown(), settings::forgetCard) { refresh() }
+        }
+    }
+
     private fun setupFilename() {
         binding.settingFilename.setOnClickListener {
             val input = android.widget.EditText(this).apply {
@@ -218,6 +228,7 @@ class SettingsActivity : AppCompatActivity() {
             else -> getString(R.string.capture_source_raw_fallback)
         }
         binding.valueFolder.text = s.saveDirectory ?: getString(R.string.no_folder_chosen)
+        binding.valueCard.text = CardLabels.of(this, cardKnown())
         binding.valueFilename.text = try {
             "${s.suggestedBaseName()}.${s.defaultFormat.extension}"
         } catch (_: Exception) {

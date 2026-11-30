@@ -151,6 +151,19 @@
     <string name="recent_names_empty">None yet</string>
     <string name="clear_recent_names">Clear list</string>
     <string name="recent_names_cleared">Remembered file names cleared</string>
+    <string name="setting_card">SD card</string>
+    <string name="card_none">The folder isn\'t on an SD card: a file can be any size</string>
+    <string name="card_mount_big">%1$s, as Android mounts it: one WAV, however long the take</string>
+    <string name="card_mount_fat32">%1$s, as Android mounts it: a WAV take goes on in a new file every 4 GB</string>
+    <string name="card_found_big">Holds files past 4 GB, as a take found: one WAV, however long the take. Tap to forget.</string>
+    <string name="card_found_fat32">Holds no file of 4 GB, as a take found: a WAV take goes on in a new file every 4 GB. Tap to forget.</string>
+    <string name="card_refused">Android mounts it as %1$s, but a take was refused a file of 4 GB: a WAV take goes on in a new file every 4 GB. Tap to forget.</string>
+    <string name="card_unknown">Not known yet: the first WAV take to reach 4 GB finds out, and it is remembered</string>
+    <string name="card_unknown_unkept">Not known yet: each WAV take that reaches 4 GB finds out (the card has no serial to remember it by)</string>
+    <string name="card_nothing_to_forget">Nothing is remembered about this card</string>
+    <string name="card_forget_title">Forget this card?</string>
+    <string name="card_forget_message">What a take found about whether it holds files of 4 GB is forgotten: the next WAV take to reach 4 GB finds out again.</string>
+    <string name="card_forget">Forget</string>
 
     <!-- Recordings screen and its player -->
     <string name="recordings">Recordings</string>
