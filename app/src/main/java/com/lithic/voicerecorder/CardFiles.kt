@@ -11,8 +11,9 @@ import java.io.RandomAccessFile
  * API can't say which a card is. The mount table usually does ([typeFromMountInfo]: the card's
  * own mount, `/mnt/media_rw/<its id>`, with its type); where it doesn't (the mount isn't listed,
  * or its type says nothing, as a FUSE driver's doesn't), a file about to reach 4 GiB is tried
- * ([canGrowPast]). What is learnt is kept by the card's id ([CardAnswer]), so a card is tried at
- * most once. Shared with the video recorder. Pure, apart from [readMountInfo].
+ * ([canGrowPast]). What a try finds is kept for the card ([memoryKey], [answerFor]), so a card is
+ * tried once, unless its tries can't tell (a card too full, or failing) or it can't be told from
+ * others. Shared with the video recorder. Pure, apart from [readMountInfo].
  */
 object CardFiles {
 
@@ -71,21 +72,45 @@ object CardFiles {
     }
 
     /**
-     * What a take in [dir] (a canonical path on a removable card) starts out knowing of the card:
-     * what its mount in [mountInfo] says, else what [remembered] has of its volume id from an
-     * earlier take, else nothing yet; what the take then finds is handed to [remember] with the
-     * id. A card whose id [dir] doesn't show can't be remembered: each take finds out afresh.
+     * What a take in [dir] (a canonical path on a removable card of [totalBytes]) starts out
+     * knowing of the card: what its mount in [mountInfo] says, else what [remembered] has under
+     * its [memoryKey] from an earlier take, else nothing yet; what the take then finds is handed
+     * to [remember] with that key. A card that has no key finds out afresh each take.
      */
     fun answerFor(
         dir: String,
+        totalBytes: Long,
         mountInfo: String?,
-        remembered: (id: String) -> Boolean?,
-        remember: (id: String, bigFiles: Boolean) -> Unit,
+        remembered: (key: String) -> Boolean?,
+        remember: (key: String, bigFiles: Boolean) -> Unit,
     ): CardAnswer {
-        val id = volumeId(dir) ?: return CardAnswer(null)
-        val mounted = mountInfo?.let { holdsBigFiles(typeFromMountInfo(it, id)) }
-        return CardAnswer(mounted ?: remembered(id)) { remember(id, it) }
+        val id = volumeId(dir) ?: return CardAnswer(null, "no volume id in $dir: to be tried")
+        val type = mountInfo?.let { typeFromMountInfo(it, id) }
+        val mounted = holdsBigFiles(type)
+        val key = memoryKey(id, totalBytes)
+        val memory = if (mounted == null && key != null) remembered(key) else null
+        val from = when {
+            mounted != null -> "its mount says $type"
+            memory != null -> "remembered under $key"
+            else -> "its mount says ${type ?: if (mountInfo == null) "nothing (unreadable)" else "nothing"}: to be tried" +
+                if (key == null) ", and not remembered ($id isn't a serial)" else ""
+        }
+        return CardAnswer(mounted ?: memory, from) { big -> key?.let { remember(it, big) } }
     }
+
+    /**
+     * What a card's answer is kept under: its volume [id] and its size, [totalBytes]; null if
+     * that wouldn't tell it from other cards. A remembered yes lets a FAT32 card's take run into
+     * 4 GiB and fail, so the key must be the card's own. The id must be its file system's serial
+     * (`1234-ABCD` for FAT and exFAT, a UUID for others), not the name Android gives a volume
+     * without one (`public:179,65`, the same for every such card in the slot); and the size keeps
+     * apart two cards a formatter gave the same serial, a FAT32 card being one of 32 GB or less.
+     */
+    fun memoryKey(id: String, totalBytes: Long): String? =
+        if (totalBytes > 0 && FILE_SYSTEM_ID.matches(id)) "$id/$totalBytes" else null
+
+    /** A file system's serial or UUID, as Android names a volume by it: hex, in groups. */
+    private val FILE_SYSTEM_ID = Regex("[0-9A-Fa-f]{4,}(-[0-9A-Fa-f]{4,})*")
 
     /** `/proc/self/mountinfo`, or null if it can't be read. */
     fun readMountInfo(): String? = try {
@@ -140,10 +165,10 @@ object CardFiles {
  * What a take's files (the MP4 and the WAV alike) know of whether their card holds files of
  * 4 GiB or more ([CardFiles]): [bigFiles] from the start if the card's answer was remembered or
  * its mount says, else null until a file about to reach 4 GiB has been tried, when [learnt] is
- * told (and [remember] keeps it, for the card's later takes). Thread-safe: the encoder's and the
- * capture thread both ask.
+ * told (and [remember] keeps it, for the card's later takes). [from] says how the take started
+ * out knowing what it did, for the log. Thread-safe: the encoder's and the capture thread both ask.
  */
-class CardAnswer(initial: Boolean?, private val remember: (Boolean) -> Unit = {}) {
+class CardAnswer(initial: Boolean?, val from: String = "", private val remember: (Boolean) -> Unit = {}) {
     @Volatile
     var bigFiles: Boolean? = initial
         private set

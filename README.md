@@ -188,7 +188,7 @@ debugKeystore=D:/path/to/debug.keystore
 | `Fft.kt` | Dependency-free radix-2 FFT. |
 | `AudioFormatSpec.kt` | Format enum (incl. each format's encoder mime) + resolved spec; candidate rate/bitrate lists, kHz labelling, rate snapping, bytes/second estimation. |
 | `SampleRateSupport.kt` | Probes which sample rates this device can actually record in each format — capture and encoder each get a veto. Cached per format+channels. |
-| `Settings.kt` | SharedPreferences-backed defaults, save dir, filename pattern, recent-filename MRU list, and what takes found of each card (`cardBigFiles`, by volume id). |
+| `Settings.kt` | SharedPreferences-backed defaults, save dir, filename pattern, recent-filename MRU list, and what takes found of each card (`cardBigFiles`, by its serial and size). |
 | `CardFiles.kt` | Shared with the video recorder: whether a removable card holds files of 4 GiB, read from its mount in `/proc/self/mountinfo`, remembered per card, or tried by growing a file past FAT32's limit for a moment (`canGrowPast`); `CardAnswer`, what one take knows of its card. |
 | `StorageUtil.kt` | Free-space / available-recording-time helpers, unique-filename resolution (a new take never beside an older take's parts), and whether a folder is on a removable card. |
 | `PermissionUtil.kt` | Mic / notification / storage (incl. All-files-access) permission logic. |

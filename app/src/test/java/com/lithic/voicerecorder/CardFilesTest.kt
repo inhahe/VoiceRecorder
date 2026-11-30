@@ -194,38 +194,91 @@ class CardFilesTest {
 
     // --- what a take knows of its card ------------------------------------------------------------
 
-    /** What [CardFiles.answerFor] was handed to keep, as "id=answer". */
+    /** What [CardFiles.answerFor] was handed to keep, as "key=answer". */
     private val kept = ArrayList<String>()
 
-    private fun answerFor(dir: String, mountInfo: String?, remembered: Boolean?) =
-        CardFiles.answerFor(dir, mountInfo, { id -> remembered.takeIf { id == "1234-ABCD" } }) { id, big -> kept.add("$id=$big") }
+    private val size = 63_864_569_856L // a 64 GB card
+
+    /** What takes have kept, as Settings keeps it. */
+    private val memory = HashMap<String, Boolean>()
+
+    /**
+     * What a take in [dir] knows of its card of [totalBytes], [memory] holding [remembered] (if
+     * any) for 1234-ABCD of [size] and whatever earlier takes here found.
+     */
+    private fun answerFor(dir: String, mountInfo: String?, remembered: Boolean?, totalBytes: Long = size): CardAnswer {
+        remembered?.let { memory["1234-ABCD/$size"] = it }
+        return CardFiles.answerFor(dir, totalBytes, mountInfo, memory::get) { key, big ->
+            kept.add("$key=$big")
+            memory[key] = big
+        }
+    }
 
     @Test
     fun theMountIsBelievedBeforeWhatWasRemembered() {
-        assertEquals(false, answerFor("/storage/1234-ABCD/Movies", card("vfat"), remembered = true).bigFiles)
+        val vfat = answerFor("/storage/1234-ABCD/Movies", card("vfat"), remembered = true)
+        assertEquals(false, vfat.bigFiles)
+        assertEquals("its mount says vfat", vfat.from)
         assertEquals(true, answerFor("/storage/1234-ABCD/Movies", card("exfat"), remembered = false).bigFiles)
     }
 
     @Test
     fun withoutTheMountWhatWasRememberedOfTheCardIsUsed() {
-        assertEquals(true, answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = true).bigFiles)
+        val got = answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = true)
+        assertEquals(true, got.bigFiles)
+        assertTrue(got.from, got.from.startsWith("remembered"))
         assertEquals(false, answerFor("/storage/1234-ABCD/Movies", card("sdfat", "rw"), remembered = false).bigFiles)
     }
 
     @Test
-    fun whatATakeFindsIsKeptByTheCardsId() {
-        val card = answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = null)
-        assertNull(card.bigFiles)
-        card.learnt(true)
-        assertEquals(listOf("1234-ABCD=true"), kept)
+    fun whatATakeFindsIsKeptByTheCardsSerialAndSize() {
+        val got = answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = null)
+        assertNull(got.bigFiles)
+        assertTrue(got.from, got.from.endsWith("to be tried"))
+        got.learnt(true)
+        assertEquals(listOf("1234-ABCD/$size=true"), kept)
+    }
+
+    @Test
+    fun theNextTakeOnTheCardKnowsWhatTheLastFound() {
+        answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = null).learnt(true)
+        assertEquals(true, answerFor("/storage/1234-ABCD/DCIM", mountInfo = null, remembered = null).bigFiles)
+    }
+
+    @Test
+    fun anotherCardWithTheSameSerialIsNotTakenForIt() {
+        // A formatter that writes the same serial on every card: a FAT32 card of 32 GB must not
+        // inherit the exFAT card's yes, or its take would run into 4 GiB and fail.
+        answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = null).learnt(true)
+        assertNull(answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = null, totalBytes = 31_902_400_512L).bigFiles)
+    }
+
+    @Test
+    fun aVolumeNamedWithoutASerialIsNotRemembered() {
+        // Every such card in the slot has that name: the next one there finds out afresh.
+        val got = answerFor("/storage/public:179,65/Movies", mountInfo = null, remembered = null)
+        assertTrue(got.from, got.from.contains("not remembered"))
+        got.learnt(true)
+        assertTrue(kept.isEmpty())
+        assertNull(answerFor("/storage/public:179,65/Movies", mountInfo = null, remembered = null).bigFiles)
     }
 
     @Test
     fun aCardWithoutAnIdIsFoundOutAfreshEachTake() {
-        val card = answerFor("/mnt/media_rw/1234-ABCD/Movies", card("vfat"), remembered = true)
-        assertNull(card.bigFiles)
-        card.learnt(false)
+        val got = answerFor("/mnt/media_rw/1234-ABCD/Movies", card("vfat"), remembered = true)
+        assertNull(got.bigFiles)
+        got.learnt(false)
         assertTrue(kept.isEmpty())
+    }
+
+    @Test
+    fun aCardIsKeptByItsFileSystemsSerial() {
+        assertEquals("1234-ABCD/1000", CardFiles.memoryKey("1234-ABCD", 1000))
+        assertEquals("0123456789ABCDEF/1000", CardFiles.memoryKey("0123456789ABCDEF", 1000)) // NTFS
+        assertEquals("6f3c2a1e-0b1d-4c2e-9f7a-1b2c3d4e5f60/1000", CardFiles.memoryKey("6f3c2a1e-0b1d-4c2e-9f7a-1b2c3d4e5f60", 1000))
+        assertNull(CardFiles.memoryKey("public:179,65", 1000))
+        assertNull(CardFiles.memoryKey("ABC", 1000))
+        assertNull("no size, no telling it apart", CardFiles.memoryKey("1234-ABCD", 0))
     }
 
     @Test

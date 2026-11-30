@@ -89,6 +89,6 @@ object RecorderFactory {
         gainDb: Int = 0,
         input: AudioDeviceInfo? = null,
         audioSource: Int = MediaRecorder.AudioSource.MIC,
-        card: CardAnswer? = null,
+        card: CardAnswer?,
     ): Recorder = PcmRecorder(spec, outputFile, analyzer, gainDb, input, audioSource, card)
 }

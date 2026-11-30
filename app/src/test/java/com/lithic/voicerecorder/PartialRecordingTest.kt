@@ -32,7 +32,7 @@ class PartialRecordingTest {
     private val file get() = File(tmp.root, "take.wav")
 
     /** A WAV take as the app writes one ([PcmEncoderFactory]: a [WavPartsEncoder]), started. */
-    private fun startedWav() = WavPartsEncoder(spec, file).also { it.start() }
+    private fun startedWav() = WavPartsEncoder(spec, file, card = null).also { it.start() }
 
     /** The header fields a player relies on, read straight off the disk. */
     private data class Header(val riffSize: Long, val dataSize: Long, val channels: Int, val rate: Int)

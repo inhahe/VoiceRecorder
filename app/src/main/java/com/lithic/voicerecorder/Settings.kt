@@ -156,12 +156,12 @@ class Settings(context: Context) {
         return if (path != null) File(path) else defaultSaveDirectory()
     }
 
-    /** Whether the card with volume id [id] holds files of 4 GiB, as a take found out; null if none has. */
-    fun cardBigFiles(id: String): Boolean? =
-        if (prefs.contains(KEY_CARD_PREFIX + id)) prefs.getBoolean(KEY_CARD_PREFIX + id, false) else null
+    /** Whether the card kept under [key] ([CardFiles.memoryKey]) holds files of 4 GiB, as a take found out; null if none has. */
+    fun cardBigFiles(key: String): Boolean? =
+        if (prefs.contains(KEY_CARD_PREFIX + key)) prefs.getBoolean(KEY_CARD_PREFIX + key, false) else null
 
-    /** Keeps what a take found out about the card [id] ([cardBigFiles]). */
-    fun rememberCard(id: String, bigFiles: Boolean) = prefs.edit().putBoolean(KEY_CARD_PREFIX + id, bigFiles).apply()
+    /** Keeps what a take found out about the card [key] ([cardBigFiles]). */
+    fun rememberCard(key: String, bigFiles: Boolean) = prefs.edit().putBoolean(KEY_CARD_PREFIX + key, bigFiles).apply()
 
     companion object {
         private const val KEY_CARD_PREFIX = "card_big_files_"

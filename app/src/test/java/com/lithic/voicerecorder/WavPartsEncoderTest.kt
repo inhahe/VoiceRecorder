@@ -64,9 +64,9 @@ class WavPartsEncoderTest {
         told: MutableList<File> = ArrayList(),
         grows: Boolean? = false,
         asked: IntArray = IntArray(1),
-        card: CardAnswer = CardAnswer(null),
+        card: CardAnswer? = CardAnswer(null),
         make: (AudioFormatSpec, File) -> WavPart = { s, f -> Part(s, f, grows, asked) },
-    ) = WavPartsEncoder(spec, first, partBytes, { told.add(it) }, card, make)
+    ) = WavPartsEncoder(spec, first, card, { told.add(it) }, partBytes, make)
 
     @Test
     fun aTakeLongerThanAPartGoesOnInTheNextAtAFrame() {
@@ -105,6 +105,18 @@ class WavPartsEncoderTest {
         assertArrayEquals(sound(0, 800), samples(first))
         // What it found is kept for the card's later takes.
         assertEquals(listOf(true), remembered)
+    }
+
+    @Test
+    fun offACardTheWavIsOneFile() {
+        val first = File(tmp.root, "Phone.wav")
+        val asked = IntArray(1)
+        val enc = parts(first, partBytes = 400, asked = asked, card = null)
+        enc.start()
+        enc.encode(sound(0, 250), 1_000)
+        enc.finish()
+        assertEquals(listOf(first), enc.files)
+        assertEquals(0, asked[0])
     }
 
     @Test

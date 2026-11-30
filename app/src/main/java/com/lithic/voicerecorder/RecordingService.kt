@@ -176,7 +176,12 @@ class RecordingService : Service() {
         if (!StorageUtil.onRemovableStorage(dir)) return null
         val path = try { dir.canonicalPath } catch (_: java.io.IOException) { dir.absolutePath }
         val settings = Settings(this)
-        return CardFiles.answerFor(path, CardFiles.readMountInfo(), settings::cardBigFiles, settings::rememberCard)
+        val card = CardFiles.answerFor(path, dir.totalSpace, CardFiles.readMountInfo(), settings::cardBigFiles) { key, big ->
+            android.util.Log.i(LOG_TAG, "Card $key: a try found that it ${if (big) "holds" else "can't hold"} files of 4 GiB")
+            settings.rememberCard(key, big)
+        }
+        android.util.Log.i(LOG_TAG, "Take on the card at $path: big files ${card.bigFiles ?: "not known"}; ${card.from}")
+        return card
     }
 
     /**
@@ -435,6 +440,9 @@ class RecordingService : Service() {
     }
 
     companion object {
+        /** The app's tag in the log (`adb logcat -s VoiceRecorder`). */
+        private const val LOG_TAG = "VoiceRecorder"
+
         /**
          * The file a take is writing now, or null: for the recordings screen, which mustn't play,
          * rename or delete it, and doesn't bind to the service just to ask.

@@ -67,13 +67,8 @@ object PcmEncoderFactory {
      * holds no bigger file ([WavPartsEncoder]; [onNewPart] is told of each); else, and
      * elsewhere, it is one file, RF64 past 4 GiB.
      */
-    fun create(spec: AudioFormatSpec, outputFile: File, card: CardAnswer? = null, onNewPart: (File) -> Unit = {}): PcmEncoder = when (spec.format) {
-        AudioFormat.WAV -> WavPartsEncoder(
-            spec, outputFile,
-            partBytes = if (card != null && card.bigFiles != true) WavPartsEncoder.FAT32_PART_BYTES else Long.MAX_VALUE,
-            onNewPart = onNewPart,
-            card = card ?: CardAnswer(true),
-        )
+    fun create(spec: AudioFormatSpec, outputFile: File, card: CardAnswer?, onNewPart: (File) -> Unit = {}): PcmEncoder = when (spec.format) {
+        AudioFormat.WAV -> WavPartsEncoder(spec, outputFile, card, onNewPart)
         AudioFormat.M4A -> MediaCodecPcmEncoder(
             spec, outputFile,
             mime = requireNotNull(AudioFormat.M4A.mime),
@@ -313,32 +308,28 @@ interface WavPart {
  * ([PcmRecorder]) covers. A part that can't be made, or finished, fails the take, as a failed
  * write does: what came before is kept.
  *
- * @param partBytes the most sound one part may hold: [FAT32_PART_BYTES] on a removable card
- *   (`StorageUtil.onRemovableStorage`) not known to hold big files, else no limit.
+ * @param card what the take knows of whether its removable card holds files of 4 GiB
+ *   ([CardFiles]); null for storage that isn't one, where the WAV is one file.
  * @param onNewPart told of each part after the first, on the capture thread, as it is made.
- * @param card what the take knows of whether its card holds files of 4 GiB ([CardFiles]).
+ * @param partBytes the most sound one part on [card] may hold until it is known to hold big
+ *   files: [FAT32_PART_BYTES], less in the tests.
  * @param makePart one part's file: a [WavPcmEncoder]; the tests' fakes don't grow to 4 GiB to
  *   answer [WavPart.canGrowPastFat32], or fail as asked.
  */
 class WavPartsEncoder internal constructor(
     private val spec: AudioFormatSpec,
     private val first: File,
-    partBytes: Long,
+    private val card: CardAnswer?,
     private val onNewPart: (File) -> Unit,
-    private val card: CardAnswer,
+    partBytes: Long,
     private val makePart: (AudioFormatSpec, File) -> WavPart,
 ) : PcmEncoder {
 
-    constructor(
-        spec: AudioFormatSpec,
-        first: File,
-        partBytes: Long = Long.MAX_VALUE,
-        onNewPart: (File) -> Unit = {},
-        card: CardAnswer = CardAnswer(null),
-    ) : this(spec, first, partBytes, onNewPart, card, { s, f -> WavPcmEncoder(s, f) })
+    constructor(spec: AudioFormatSpec, first: File, card: CardAnswer?, onNewPart: (File) -> Unit = {}) :
+        this(spec, first, card, onNewPart, FAT32_PART_BYTES, { s, f -> WavPcmEncoder(s, f) })
 
     private val frameBytes = spec.frameBytes
-    private var partFrames = partBytes / frameBytes
+    private var partFrames = if (card != null) partBytes / frameBytes else Long.MAX_VALUE
 
     init {
         // A part must hold a frame, or every frame would want a part of its own, for ever.
@@ -398,7 +389,8 @@ class WavPartsEncoder internal constructor(
             if (framesInPart >= partFrames) {
                 // Known, or tried now; a try that can't tell splits, as on FAT32, and is made
                 // again at the next part's end.
-                val big = card.bigFiles ?: part.canGrowPastFat32()?.also { card.learnt(it) }
+                val onCard = checkNotNull(card) // a part has a limit only on a card
+                val big = onCard.bigFiles ?: part.canGrowPastFat32()?.also { onCard.learnt(it) }
                 if (big == true) {
                     // Not FAT32 after all: one file, RF64 past 4 GiB.
                     partFrames = Long.MAX_VALUE

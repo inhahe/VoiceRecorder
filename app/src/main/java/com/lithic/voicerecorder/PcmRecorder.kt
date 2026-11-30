@@ -25,8 +25,11 @@ class PcmRecorder(
     initialInput: AudioDeviceInfo? = null,
     /** `MediaRecorder.AudioSource` constant; fixed for the life of the AudioRecord. */
     private val audioSource: Int = MediaRecorder.AudioSource.MIC,
-    /** What the take knows of whether its card holds files of 4 GiB; null off a removable card. */
-    private val card: CardAnswer? = null,
+    /**
+     * What the take knows of whether its card holds files of 4 GiB; null off a removable card.
+     * Asked for, not defaulted: a WAV on a card left without it would fail at 4 GiB on FAT32.
+     */
+    private val card: CardAnswer?,
 ) : Recorder {
 
     /** Cached linear multiplier so the capture loop never does a pow() per buffer. */
