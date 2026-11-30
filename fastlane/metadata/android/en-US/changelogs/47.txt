@@ -1,0 +1,1 @@
+Recording no longer needs the notification permission: refusing it held up the rest of the setting up, and Record. A refused microphone says how to allow it. Setting up survives the screen being turned, and its welcome can't be tapped away by mistake.

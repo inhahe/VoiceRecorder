@@ -352,8 +352,10 @@ by the code review of the F-Droid preparation, 2026-10-29.
 ## WAV past 4 GiB: one file, but not a proper one
 RIFF's sizes are 32-bit, so a WAV can't say it holds more than 4 GiB (6 h 12 min at 48 kHz stereo
 16-bit, 3 h 6 min at 96 kHz). Past that, `WavPcmEncoder.header()` leaves both sizes "unknown"
-(0xFFFFFFFF), which ffmpeg, libsndfile, Media3 and the app's own `WavLayout` read as "to the end
-of the file", so the whole take plays; a tool that trusts the sizes reads only the first 4 GiB.
+(0xFFFFFFFF), which ffmpeg, libsndfile and the app's own `WavLayout` read as "to the end of the
+file", so the whole take plays there; tools that trust the size, Media3 (the app's own player)
+and Android's `MediaExtractor` among them, stop at 4 GiB, as the recordings list's duration
+doesn't. RF64 is what Media3 reads past that (through `ds64`).
 On a FAT32 card the write fails at 4 GiB instead, ending the take. Two proper fixes, and the
 choice between them is the user's: **RF64** (one file: a `JUNK` chunk reserved after the header is
 turned into a `ds64` chunk holding 64-bit sizes; read by Audacity, ffmpeg, most DAWs, not by

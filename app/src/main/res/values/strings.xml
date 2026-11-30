@@ -64,6 +64,7 @@
     <string name="welcome_title">Welcome</string>
     <string name="welcome_message">This app needs microphone access to record, and storage access so it can save recordings into a folder you choose. Tap Grant to continue.</string>
     <string name="grant_permissions">Grant permissions</string>
+    <string name="mic_needed">Recording needs the microphone. If no request appeared, allow it in App info › Permissions.</string>
     <string name="all_files_title">Storage access</string>
     <string name="all_files_message">To save recordings into any folder you pick, please enable "Allow access to manage all files" on the next screen.</string>
     <string name="open_settings">Open settings</string>

@@ -77,9 +77,29 @@ MainActivity ──binds──> RecordingService ──owns──> Recorder (Pcm
   folder browsed to), so a recreated dialog carries on where the user was. Views with IDs, such as
   the name field and the format spinner, restore themselves.
 
+## Setting up
+
+`MainActivity.advanceSetup()` takes the next step of setting the app up that is due: the welcome
+(first run only, and not dismissable by a stray tap), the runtime permissions, All files access
+(Android 11 and later), the save folder; the first run is complete when nothing is missing. The
+next step is read off what is missing, not remembered, so a step left half-done (Back, a
+settings screen that gives no result, the screen recreated: `welcomeShown` is kept across that)
+is taken up again. Each step's dialog and result come back to it; during the first run so does
+every resume, and afterwards Record does, when something is missing (`setupMissing`: the
+microphone, storage, the folder).
+
+- Only the microphone and storage are needed to record. Notifications are asked for with them but
+  a refusal doesn't hold up the rest; a refused microphone says how to allow it in App info.
+- The permissions are asked for, and All files access offered, once each time the screen comes
+  into view (or Record is pressed): Android denies a request by itself once the user has denied it
+  for good, and the resume that brings must not ask again, for ever. Coming back from a settings
+  screen the app opened, or while a request is out, isn't coming into view afresh.
+- All files access opens this app's switch; a build without that screen, the list of every app's
+  switch; then App info; and, failing that too, a message says where to look.
+
 ## Recording start flow
 
-1. `MainActivity.onRecordPressed()` — permission / save-folder gates, then the input gate (if the
+1. `MainActivity.onRecordPressed()` — the setting-up gates (`setupMissing`), then the input gate (if the
    chosen input isn't attached, the "Input not connected" prompt opens instead — see *A missing
    input asks*), then shows `PreRecordDialog` seeded with `Settings.startingBaseName()`.
 2. `PreRecordDialog` resolves the *spec* (format / sample rate / bitrate / channels) starting from
@@ -365,7 +385,8 @@ audio could vanish over a read error in its last second.
   reaches `MediaMuxer.stop()`, even after a codec failure. That call writes the MP4 index, and
   without it nothing captured would play.
 - **A WAV survives never being finished.** Its header is written complete at `start()`, with both
-  sizes set to 0xFFFFFFFF ("unknown"), and filled in at `finish()`. A take cut off by the app being
+  sizes set to 0xFFFFFFFF ("unknown"), and filled in at `finish()` (left unknown past 4 GiB, which
+  32-bit sizes can't say: see `known-issues.md`). A take cut off by the app being
   killed therefore still opens, because ffmpeg and libsndfile read the unknown sizes as "to the end
   of the file". The 44 zero bytes that used to sit there aren't recognised as WAV at all. A size of
   0 wouldn't do as the marker: libsndfile reads that as an empty file.

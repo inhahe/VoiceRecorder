@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         requesting = false
+        if (!PermissionUtil.hasMicPermission(this)) Toast.makeText(this, R.string.mic_needed, Toast.LENGTH_LONG).show()
         advanceSetup()
     }
 
@@ -73,7 +74,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         refreshUi()
-        advanceSetup()
+        if (!settings.firstRunComplete) advanceSetup()
     }
 
     // --- service binding ------------------------------------------------------
@@ -103,6 +104,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        welcomeShown = savedInstanceState?.getBoolean(STATE_WELCOME_SHOWN) ?: false
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.root.padBelowActionBar()
@@ -414,18 +416,25 @@ class MainActivity : AppCompatActivity() {
         bindService(Intent(this, RecordingService::class.java), connection, Context.BIND_AUTO_CREATE)
         audioManager().registerAudioDeviceCallback(deviceCallback, handler)
         handler.post(timerTick)
-        if (leftForSettings) {
-            leftForSettings = false
-        } else {
-            permissionsAsked = false
+        if (!leftForSettings) {
+            // Not while a request is out: its answer is still to come, for this visit.
+            if (!requesting) permissionsAsked = false
             storageOffered = false
         }
     }
 
     override fun onResume() {
         super.onResume()
+        // Back from the settings screen (or it never left: some builds' finish at once).
+        leftForSettings = false
         refreshUi()
         if (!settings.firstRunComplete) advanceSetup()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // A recreated screen goes on with the step that was due, not the welcome again.
+        outState.putBoolean(STATE_WELCOME_SHOWN, welcomeShown)
     }
 
     override fun onStop() {
@@ -442,8 +451,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         // Dismissed here so it isn't leaked across a rotation. If a recording is still waiting
-        // on its input, the new instance raises the prompt again once it binds.
+        // on its input, the new instance raises the prompt again once it binds; a setting-up
+        // dialog is raised again by the new instance's advanceSetup().
         closeInputPrompt()
+        setupDialog?.dismiss()
         super.onDestroy()
     }
 
@@ -490,18 +501,22 @@ class MainActivity : AppCompatActivity() {
                     .setTitle(R.string.welcome_title)
                     .setMessage(R.string.welcome_message)
                     .setPositiveButton(R.string.grant_permissions) { _, _ -> setupDialog = null; advanceSetup() }
+                    .setCancelable(false)
             )
             return
         }
         val runtime = PermissionUtil.runtimePermissionsToRequest(this)
-        if (runtime.isNotEmpty()) {
-            if (permissionsAsked) return
+        if (runtime.isNotEmpty() && !permissionsAsked) {
             permissionsAsked = true
             requesting = true
             requestRuntimePerms.launch(runtime)
             return
         }
-        // On API 30+, storage is "All files access", granted on a settings screen.
+        // Recording needs the microphone (and storage), not notifications: a refusal of those
+        // mustn't hold up the rest.
+        if (!PermissionUtil.hasMicPermission(this)) return
+        // On API 30+, storage is "All files access", granted on a settings screen; before, it is
+        // one of the runtime permissions just asked for.
         if (PermissionUtil.needsAllFilesAccessScreen()) {
             if (storageOffered) return
             storageOffered = true
@@ -514,6 +529,7 @@ class MainActivity : AppCompatActivity() {
             )
             return
         }
+        if (!PermissionUtil.hasStoragePermission(this)) return
         if (settings.saveDirectory == null) {
             showSetupDialog(
                 AlertDialog.Builder(this)
@@ -543,10 +559,8 @@ class MainActivity : AppCompatActivity() {
         setupDialog = builder.setOnCancelListener { setupDialog = null }.show()
     }
 
-    /** Whether something the app needs to record is missing: a permission, the folder. */
-    private fun setupMissing(): Boolean =
-        PermissionUtil.runtimePermissionsToRequest(this).isNotEmpty() ||
-            !PermissionUtil.hasStoragePermission(this) || settings.saveDirectory == null
+    /** Whether something the app needs to record is missing: the microphone, storage, the folder. */
+    private fun setupMissing(): Boolean = !PermissionUtil.allPermissionsGranted(this) || settings.saveDirectory == null
 
     /**
      * This app's "All files access" switch. A build without that screen may still have the list of
@@ -554,6 +568,7 @@ class MainActivity : AppCompatActivity() {
      * is told where to look.
      */
     private fun openAllFilesAccess() {
+        storageOffered = true
         for (intent in listOfNotNull(PermissionUtil.allFilesAccessIntent(this), PermissionUtil.allFilesAccessListIntent())) {
             try {
                 allFilesAccessLauncher.launch(intent)
@@ -563,8 +578,8 @@ class MainActivity : AppCompatActivity() {
                 if (!unreachable(e)) throw e
             }
         }
-        // No screen to send the user to: setting up goes on without it.
-        if (!openAppInfo()) advanceSetup()
+        // No screen to send the user to; recording needs the access, so setting up can't go on.
+        openAppInfo()
     }
 
     /**
@@ -596,8 +611,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun onFolderChosen(path: String) {
         settings.saveDirectory = path
-        settings.firstRunComplete = true
         refreshUi()
+        // The first run is complete only once nothing is missing, which setting up decides.
+        if (!settings.firstRunComplete) advanceSetup()
     }
 
     // --- recording ------------------------------------------------------------
@@ -802,3 +818,5 @@ class MainActivity : AppCompatActivity() {
 
 /** The folder picker's fragment tag: while it shows, setting up waits for its answer. */
 private const val PICKER_TAG = "dir_picker"
+
+private const val STATE_WELCOME_SHOWN = "welcomeShown"

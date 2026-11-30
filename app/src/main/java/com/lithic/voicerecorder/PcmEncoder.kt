@@ -73,7 +73,8 @@ object PcmEncoderFactory {
 
 /**
  * Lossless 16-bit PCM to .wav. Writes a complete RIFF/WAVE header up front with both sizes marked
- * unknown, streams samples after it, and fills in the real sizes on [finish].
+ * unknown, streams samples after it, and fills in the real sizes on [finish] (where they fit in
+ * RIFF's 32 bits: past 4 GiB they stay unknown).
  *
  * The up-front header is what keeps a take that never reaches [finish] readable: if the app is
  * killed or the phone dies mid-recording, ffmpeg and libsndfile read the unknown sizes as "to the

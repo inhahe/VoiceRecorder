@@ -24,6 +24,14 @@ class WavHeaderTest {
     }
 
     @Test
+    fun theEdgeIsRiffsOwnSize() {
+        // The largest data whose RIFF size (data + 36) still fits in 32 bits is written as it is.
+        assertEquals(0xFFFFFFFFL to 0xFFFFFFDBL, sizes(0xFFFFFFFFL - 36))
+        // One more, and RIFF's size wouldn't fit, though the data's still would: both unknown.
+        assertEquals(0xFFFFFFFFL to 0xFFFFFFFFL, sizes(0xFFFFFFFFL - 35))
+    }
+
+    @Test
     fun pastWhatRiffCanSayTheSizesAreUnknownNotWrapped() {
         // Six and a half hours of 48 kHz stereo: a wrapped size would make it read as minutes.
         assertEquals(0xFFFFFFFFL to 0xFFFFFFFFL, sizes(4_500_000_000L))
