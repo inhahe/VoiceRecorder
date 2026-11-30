@@ -1,0 +1,1 @@
+Internal tidying of the WAV writer, shared with the Video Recorder: nothing changes in use.
