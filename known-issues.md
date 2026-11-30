@@ -1,5 +1,13 @@
 # Known Issues & Tech Debt
 
+## A review still owed (2026-11-30)
+The FAT32 parts and card work (`4e25b28..4692dec`) was reviewed by Opus at max and Fable at
+xhigh; the fixes after Fable's review (`4692dec..929fb9d`) moved the encoding off the capture
+thread into `PcmRecorder`'s queue for every format, and had a believed yes tried at the part's
+end. Those had only their tests and mutation runs: the account's weekly limit stood at 99%. Once
+it resets (Dec 2), run `/code-review max commits 4692dec..929fb9d` with Opus, then Fable at
+xhigh, and fix what they find.
+
 ## WMA is not supported
 The spec asked for WMA "if possible". It is **not** possible on-device: Android's platform encoders
 (`MediaRecorder` / `MediaCodec`) do not ship a Windows Media Audio encoder. Producing WMA would
