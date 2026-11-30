@@ -154,6 +154,16 @@ class CardFilesTest {
         watched(refuse = true).use { f ->
             assertEquals(false, CardFiles.canGrowPast(f, limit = 5000) { true })
             f.isAsItWas()
+            assertEquals("not set again: it didn't grow", listOf(5001L), f.lengths)
+        }
+    }
+
+    @Test
+    fun aFailedTryIsNotMadeWorseByPuttingBackWhatDidntChange() {
+        // The card failing: the grow fails, and setting the length again would fail as well.
+        watched(broken = true, failBack = true).use { f ->
+            assertNull(CardFiles.canGrowPast(f, limit = 5000) { true })
+            f.isAsItWas()
         }
     }
 
@@ -194,7 +204,7 @@ class CardFilesTest {
 
     // --- what a take knows of its card ------------------------------------------------------------
 
-    /** What [CardFiles.answerFor] was handed to keep, as "key=answer". */
+    /** What [CardFiles.answerFor] was told takes found, as "key=answer" (a null key: nothing to keep it under). */
     private val kept = ArrayList<String>()
 
     private val size = 63_864_569_856L // a 64 GB card
@@ -210,7 +220,7 @@ class CardFilesTest {
         remembered?.let { memory["1234-ABCD/$size"] = it }
         return CardFiles.answerFor(dir, totalBytes, mountInfo, memory::get) { key, big ->
             kept.add("$key=$big")
-            memory[key] = big
+            if (key != null) memory[key] = big
         }
     }
 
@@ -257,10 +267,17 @@ class CardFilesTest {
     fun aVolumeNamedWithoutASerialIsNotRemembered() {
         // Every such card in the slot has that name: the next one there finds out afresh.
         val got = answerFor("/storage/public:179,65/Movies", mountInfo = null, remembered = null)
-        assertTrue(got.from, got.from.contains("not remembered"))
+        assertTrue(got.from, got.from.contains("isn't a serial"))
         got.learnt(true)
-        assertTrue(kept.isEmpty())
+        assertEquals("told, for the log, with nothing to keep it under", listOf("null=true"), kept)
         assertNull(answerFor("/storage/public:179,65/Movies", mountInfo = null, remembered = null).bigFiles)
+    }
+
+    @Test
+    fun aCardWhoseSizeCantBeReadIsNotRemembered() {
+        val got = answerFor("/storage/1234-ABCD/Movies", mountInfo = null, remembered = true, totalBytes = 0)
+        assertNull(got.bigFiles)
+        assertTrue(got.from, got.from.contains("its size unreadable"))
     }
 
     @Test
@@ -268,7 +285,7 @@ class CardFilesTest {
         val got = answerFor("/mnt/media_rw/1234-ABCD/Movies", card("vfat"), remembered = true)
         assertNull(got.bigFiles)
         got.learnt(false)
-        assertTrue(kept.isEmpty())
+        assertEquals(listOf("null=false"), kept)
     }
 
     @Test

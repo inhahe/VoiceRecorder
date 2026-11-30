@@ -74,17 +74,19 @@ object CardFiles {
     /**
      * What a take in [dir] (a canonical path on a removable card of [totalBytes]) starts out
      * knowing of the card: what its mount in [mountInfo] says, else what [remembered] has under
-     * its [memoryKey] from an earlier take, else nothing yet; what the take then finds is handed
-     * to [remember] with that key. A card that has no key finds out afresh each take.
+     * its [memoryKey] from an earlier take, else nothing yet. What the take then finds is handed
+     * to [learnt] with that key, to keep under it; null if it has none, when the card finds out
+     * afresh each take. A try that can't tell tells [noAnswer] why.
      */
     fun answerFor(
         dir: String,
         totalBytes: Long,
         mountInfo: String?,
         remembered: (key: String) -> Boolean?,
-        remember: (key: String, bigFiles: Boolean) -> Unit,
+        noAnswer: (why: String) -> Unit = {},
+        learnt: (key: String?, bigFiles: Boolean) -> Unit,
     ): CardAnswer {
-        val id = volumeId(dir) ?: return CardAnswer(null, "no volume id in $dir: to be tried")
+        val id = volumeId(dir) ?: return CardAnswer(null, "no volume id in $dir: to be tried", noAnswer) { learnt(null, it) }
         val type = mountInfo?.let { typeFromMountInfo(it, id) }
         val mounted = holdsBigFiles(type)
         val key = memoryKey(id, totalBytes)
@@ -93,9 +95,13 @@ object CardFiles {
             mounted != null -> "its mount says $type"
             memory != null -> "remembered under $key"
             else -> "its mount says ${type ?: if (mountInfo == null) "nothing (unreadable)" else "nothing"}: to be tried" +
-                if (key == null) ", and not remembered ($id isn't a serial)" else ""
+                when {
+                    key != null -> ""
+                    totalBytes <= 0 -> ", and not remembered (its size unreadable)"
+                    else -> ", and not remembered ($id isn't a serial)"
+                }
         }
-        return CardAnswer(mounted ?: memory, from) { big -> key?.let { remember(it, big) } }
+        return CardAnswer(mounted ?: memory, from, noAnswer) { learnt(key, it) }
     }
 
     /**
@@ -111,6 +117,9 @@ object CardFiles {
 
     /** A file system's serial or UUID, as Android names a volume by it: hex, in groups. */
     private val FILE_SYSTEM_ID = Regex("[0-9A-Fa-f]{4,}(-[0-9A-Fa-f]{4,})*")
+
+    /** The free space where [file] is: what a try must leave enough of. */
+    fun freeSpaceBeside(file: File): Long = (file.absoluteFile.parentFile ?: file).usableSpace
 
     /** `/proc/self/mountinfo`, or null if it can't be read. */
     fun readMountInfo(): String? = try {
@@ -131,9 +140,9 @@ object CardFiles {
      * [limit], and only if [mayGrowBy] allows that growth: room enough on the card, since a card
      * too full to take the bytes would refuse for that reason. Null if the try isn't made (not
      * allowed, or the length unreadable), leaving the file alone, or fails other than as FAT32
-     * refuses ([refusedForSize]): that says nothing of the card.
-     * A try that can't put the file back as it was throws, since what is written next would
-     * follow the stray bytes.
+     * refuses ([refusedForSize]): that says nothing of the card. A file the try grew and can't put
+     * back throws: what is written next would stop short of its end, leaving the take a tail of
+     * stray bytes. One that didn't grow (the try refused) is left as it is, not set again.
      */
     fun canGrowPast(f: RandomAccessFile, limit: Long, mayGrowBy: (Long) -> Boolean): Boolean? {
         val length = try {
@@ -149,7 +158,9 @@ object CardFiles {
             // FAT32's refusal; any other (the card failing) says nothing of the card.
             if (refusedForSize(e)) false else null
         }
-        f.setLength(length) // throws if it can't: the file must not be left grown
+        // Back as it was, if it isn't (a length that can't be read is taken as grown); throws if
+        // it can't be: the file must not be left grown.
+        if (runCatching { f.length() }.getOrNull() != length) f.setLength(length)
         return grew
     }
 
@@ -165,19 +176,38 @@ object CardFiles {
  * What a take's files (the MP4 and the WAV alike) know of whether their card holds files of
  * 4 GiB or more ([CardFiles]): [bigFiles] from the start if the card's answer was remembered or
  * its mount says, else null until a file about to reach 4 GiB has been tried, when [learnt] is
- * told (and [remember] keeps it, for the card's later takes). [from] says how the take started
- * out knowing what it did, for the log. Thread-safe: the encoder's and the capture thread both ask.
+ * told (and [remember] keeps it, for the card's later takes); a try that can't tell says why
+ * ([couldNotTell], to [noAnswer]). [from] says how the take started out knowing what it did, for
+ * the log. Thread-safe: the encoder's and the capture thread both ask.
  */
-class CardAnswer(initial: Boolean?, val from: String = "", private val remember: (Boolean) -> Unit = {}) {
+class CardAnswer(
+    initial: Boolean?,
+    val from: String = "",
+    private val noAnswer: (why: String) -> Unit = {},
+    private val remember: (Boolean) -> Unit = {},
+) {
     @Volatile
     var bigFiles: Boolean? = initial
         private set
 
-    /** The card turned out to hold big files ([big]) or not: kept, once. */
+    /** The card turned out to hold big files ([big]) or not: kept, once. From any thread. */
     @Synchronized
     fun learnt(big: Boolean) {
         if (bigFiles != null) return
         bigFiles = big
-        remember(big)
+        // Keeping it for later takes is a convenience: a take mustn't fail over it (this may run
+        // on the thread that writes its MP4).
+        try {
+            remember(big)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** A try of the card couldn't tell, for the reason [why]: told to the log, nothing learnt. */
+    fun couldNotTell(why: String) {
+        try {
+            noAnswer(why)
+        } catch (_: Exception) {
+        }
     }
 }

@@ -151,11 +151,11 @@ class PartialRecordingTest {
 
     @Test fun `trying the card leaves the file as it was`() {
         // As at a part's end on a card, with the limit put low: grown past it, then back.
-        val enc = WavPcmEncoder(spec, file)
+        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, fat32Limit = 1_000_000)
         enc.start()
         try {
             enc.write(chunk, 0, chunk.size)
-            assertEquals(true, enc.canGrowPast(limit = 1_000_000))
+            assertEquals(true, enc.canGrowPastFat32())
             assertEquals(80L + chunk.size, file.length())
             enc.write(chunk, 0, chunk.size) // and the next write goes where it would have
             enc.finish()
@@ -167,11 +167,35 @@ class PartialRecordingTest {
 
     @Test fun `a card too full to try is not tried`() {
         // It would refuse for want of room: that says nothing of the card.
-        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, usableSpace = { 1L shl 20 })
+        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, fat32Limit = 1_000_000, usableSpace = { 1L shl 20 })
         enc.start()
         try {
             enc.write(chunk, 0, chunk.size)
-            assertNull(enc.canGrowPast(limit = 1_000_000))
+            assertNull(enc.canGrowPastFat32())
+        } finally {
+            enc.abort()
+        }
+    }
+
+    /** A file that can't be made shorter: as a failing card refuses to cut stray bytes away. */
+    private class NoShrink(f: File) : java.io.RandomAccessFile(f, "rw") {
+        override fun setLength(newLength: Long) {
+            if (newLength < length()) throw java.io.IOException("ftruncate failed: EIO (I/O error)")
+            super.setLength(newLength)
+        }
+    }
+
+    @Test fun `the header is written even if the stray bytes can't be cut`() {
+        // The card failing as a try put the file back, and again as finish() cuts the rest.
+        val enc = WavPcmEncoder(spec, file, WavPcmEncoder.RIFF_LIMIT, openFile = ::NoShrink)
+        enc.start()
+        try {
+            enc.write(chunk, 0, chunk.size)
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(it.length() + 1_000) }
+            enc.finish()
+            // The sizes say the sound, the stray bytes past it, where readers stop.
+            assertEquals(chunk.size.toLong(), WavFields.read(file.readBytes()).dataSize)
+            assertEquals(80L + chunk.size + 1_000, file.length())
         } finally {
             enc.abort()
         }

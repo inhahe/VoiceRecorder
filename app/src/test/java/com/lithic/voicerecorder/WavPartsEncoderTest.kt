@@ -148,7 +148,8 @@ class WavPartsEncoderTest {
     fun aTryThatCantTellSplitsAndIsMadeAgainAtTheNextPart() {
         val first = File(tmp.root, "Unsure.wav")
         val asked = IntArray(1)
-        val card = CardAnswer(null)
+        val whys = ArrayList<String>()
+        val card = CardAnswer(null, noAnswer = { whys.add(it) })
         val enc = parts(first, partBytes = 400, grows = null, asked = asked, card = card)
         enc.start()
         enc.encode(sound(0, 250), 1_000) // three parts: two full ones, each tried
@@ -156,6 +157,7 @@ class WavPartsEncoderTest {
         assertEquals(3, enc.files.size)
         assertEquals(2, asked[0])
         assertEquals(null, card.bigFiles)
+        assertEquals("the log told each time", 2, whys.size)
     }
 
     @Test
