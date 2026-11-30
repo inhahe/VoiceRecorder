@@ -150,11 +150,18 @@ class WavPartsEncoderTest {
     }
 
     @Test
-    fun aBufferOfPartFramesIsRefused() {
-        val enc = parts(File(tmp.root, "Odd.wav"), partBytes = 1_000)
+    fun aFrameSplitBetweenBuffersIsWrittenWhole() {
+        // 1.5 frames, then 1.5 more: two whole frames, in order, and across a part's end too.
+        val first = File(tmp.root, "Odd.wav")
+        val enc = parts(first, partBytes = 4)
         enc.start()
-        assertTrue(runCatching { enc.encode(ByteArray(6), 6) }.isFailure)
-        enc.abort()
+        val two = sound(0, 3)
+        enc.encode(two.copyOfRange(0, 6), 6)
+        enc.encode(two.copyOfRange(6, 12), 6)
+        enc.finish()
+        assertArrayEquals(sound(0, 1), samples(first))
+        assertArrayEquals(sound(1, 1), samples(File(tmp.root, "Odd_part2.wav")))
+        assertArrayEquals(sound(2, 1), samples(File(tmp.root, "Odd_part3.wav")))
     }
 
     @Test
@@ -193,5 +200,10 @@ class WavPartsEncoderTest {
         assertTrue(part.endsWith("_part12"))
         assertTrue((part + "_99.wav").toByteArray(Charsets.UTF_8).size <= WavPartsEncoder.MAX_NAME_BYTES)
         assertTrue(part.startsWith("é".repeat(100)))
+        // An emoji, two UTF-16 units, is never cut in half.
+        val emoji = "\uD83C\uDFB5".repeat(64) // 256 bytes
+        val cut = WavPartsEncoder.partBase(emoji, 2, "wav").removeSuffix("_part2")
+        assertTrue(cut.isNotEmpty() && cut.length % 2 == 0 && cut.all { Character.isSurrogate(it) })
+        assertTrue(Character.isHighSurrogate(cut[cut.length - 2]) && Character.isLowSurrogate(cut.last()))
     }
 }

@@ -193,6 +193,7 @@ class RecordingService : Service() {
         // A WAV on a card goes on in a new part: that is the file the take writes now, which the
         // recordings screen must leave alone, and the notification names.
         r.onNewPart = { part ->
+            activeTakeFiles = activeTakeFiles + part
             activeFile = part
             mainHandler.post { if (recorder === r) updateNotification() }
         }
@@ -208,6 +209,7 @@ class RecordingService : Service() {
 
         recorder = r
         currentFile = outputFile
+        activeTakeFiles = listOf(outputFile)
         segmentStartElapsed = SystemClock.elapsedRealtime()
         accumulatedMillis = 0L
         isRecording = true
@@ -347,6 +349,7 @@ class RecordingService : Service() {
         isPaused = false
         pausedForInput = false
         currentFile = null
+        activeTakeFiles = emptyList()
         stopForegroundCompat()
         stopSelf()
     }
@@ -423,6 +426,14 @@ class RecordingService : Service() {
          */
         @Volatile
         var activeFile: File? = null
+            private set
+
+        /**
+         * Every file of the take being made ([activeFile] and the parts before it): not to be
+         * renamed until it ends, since its later parts are named after its first.
+         */
+        @Volatile
+        var activeTakeFiles: List<File> = emptyList()
             private set
 
         private const val CHANNEL_ID = "recording"

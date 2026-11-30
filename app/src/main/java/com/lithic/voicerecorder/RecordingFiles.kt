@@ -35,7 +35,7 @@ object RecordingFiles {
     /** What renaming a recording would do. */
     sealed interface Rename {
         /** Renaming goes ahead, to [target]. */
-        data class To(val target: File) : Rename
+        data class To(val target: File, val parts: List<Pair<File, File>> = emptyList()) : Rename
 
         /** The name is the one it has: nothing to do. */
         data object Unchanged : Rename
@@ -62,11 +62,36 @@ object RecordingFiles {
         if (name == file.name) return Rename.Unchanged
         val target = File(file.parentFile, name)
         if (target.exists() && !sameFile(file, target)) return Rename.Refused(Problem.EXISTS)
-        // Its parts go with it ([partsOf]): their new names must be free too.
-        for ((part, to) in partTargets(file, target)) {
+        // Its parts go with it ([partsOf]): their new names must be free too, and the new name
+        // mustn't come with an older take's parts, which it would take for its own.
+        val parts = partTargets(file, target)
+        for ((part, to) in parts) {
             if (to.exists() && !sameFile(part, to)) return Rename.Refused(Problem.EXISTS)
         }
-        return Rename.To(target)
+        val own = parts.map { it.first }.toSet()
+        if (hasParts(target) { it !in own }) return Rename.Refused(Problem.EXISTS)
+        return Rename.To(target, parts)
+    }
+
+    /**
+     * Whether a file named as [file] is would come with parts already there: any
+     * `<name>_part<n>` (`<n>` from 2, with or without a `_<k>` a taken name got), but those
+     * [counts] passes over.
+     */
+    fun hasParts(file: File, counts: (File) -> Boolean = { true }): Boolean {
+        if (!file.extension.equals("wav", ignoreCase = true)) return false
+        val dir = file.absoluteFile.parentFile ?: return false
+        val prefix = WavPartsEncoder.partBase(file.nameWithoutExtension, 2, file.extension).removeSuffix("_part2") + "_part"
+        val suffix = "." + file.extension
+        fun isPart(name: String): Boolean {
+            if (name.length <= prefix.length + suffix.length) return false
+            if (!name.startsWith(prefix, ignoreCase = true) || !name.endsWith(suffix, ignoreCase = true)) return false
+            // <n>, or <n>_<k>: digits, n from 2.
+            val pieces = name.substring(prefix.length, name.length - suffix.length).split('_')
+            if (pieces.size > 2 || pieces.any { it.isEmpty() || !it.all(Char::isDigit) }) return false
+            return (pieces[0].toBigInteger() >= 2.toBigInteger())
+        }
+        return dir.listFiles()?.any { isPart(it.name) && counts(it) } == true
     }
 
     /**
@@ -74,11 +99,12 @@ object RecordingFiles {
      * `_part3`, ..., in order, as far as they run unbroken.
      */
     fun partsOf(file: File): List<File> {
-        val dir = file.parentFile ?: return emptyList()
+        // Only a WAV goes on in parts: an m4a someone named "<name>_part2" is a take of its own.
+        if (!file.extension.equals("wav", ignoreCase = true)) return emptyList()
         val parts = ArrayList<File>()
         var n = 2
         while (true) {
-            val part = File(dir, WavPartsEncoder.partBase(file.nameWithoutExtension, n, file.extension) + "." + file.extension)
+            val part = WavPartsEncoder.partFile(file, n)
             if (!part.isFile) return parts
             parts.add(part)
             n++
@@ -86,9 +112,8 @@ object RecordingFiles {
     }
 
     /** Each of [file]'s parts ([partsOf]) and its name once [file] is renamed to [target]. */
-    fun partTargets(file: File, target: File): List<Pair<File, File>> = partsOf(file).mapIndexed { i, part ->
-        part to File(target.parentFile, WavPartsEncoder.partBase(target.nameWithoutExtension, i + 2, target.extension) + "." + target.extension)
-    }
+    fun partTargets(file: File, target: File): List<Pair<File, File>> =
+        partsOf(file).mapIndexed { i, part -> part to WavPartsEncoder.partFile(target, i + 2) }
 
     private fun sameFile(a: File, b: File): Boolean = try {
         Files.isSameFile(a.toPath(), b.toPath())

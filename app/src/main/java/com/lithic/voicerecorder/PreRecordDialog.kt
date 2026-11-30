@@ -179,9 +179,8 @@ class PreRecordDialog : DialogFragment() {
             resolvedNameText.visibility = View.GONE
             return
         }
-        val resolved = StorageUtil.nextAvailableName(base, format.extension) {
-            File(saveDir, it).exists()
-        }
+        // As the take will be named: passing over a name with an older take's parts beside it.
+        val resolved = StorageUtil.uniqueTakeFile(saveDir, base, format.extension).name
         resolvedNameText.visibility = View.VISIBLE
         resolvedNameText.text = getString(R.string.will_save_as, resolved)
     }

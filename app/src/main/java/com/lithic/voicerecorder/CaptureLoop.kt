@@ -54,7 +54,7 @@ internal class CaptureLoop(
          * keeps its whole buffer either way, so a late read loses nothing.
          */
         fun readBytes(sampleRate: Int, channels: Int, bufferBytes: Int): Int {
-            val frameBytes = 2 * channels
+            val frameBytes = WavPcmEncoder.frameBytes(channels)
             // A read of no frames would return nothing for ever.
             require(bufferBytes >= frameBytes) { "A $bufferBytes-byte buffer holds no $frameBytes-byte frame" }
             val hop = SpectrumAnalyzer.hopFor(sampleRate) * frameBytes

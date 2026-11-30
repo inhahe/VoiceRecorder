@@ -200,7 +200,7 @@ class RecordingFilesTest {
         val encoder = WavPcmEncoder(AudioFormatSpec(AudioFormat.WAV, rate, 0, 1), out)
         encoder.start()
         val bytes = (rate * seconds).toInt() * 2
-        encoder.encode(ByteArray(bytes), bytes)
+        encoder.write(ByteArray(bytes), 0, bytes)
         if (finish) encoder.finish()
         return out
     }
@@ -306,7 +306,32 @@ class RecordingFilesTest {
         file("Lecture_part2.wav")
         file("Physics_part2.wav") // someone else's
         assertEquals(RecordingFiles.Rename.Refused(RecordingFiles.Problem.EXISTS), RecordingFiles.renameTarget(take, "Physics"))
-        assertEquals(RecordingFiles.Rename.To(File(tmp.root, "Maths.wav")), RecordingFiles.renameTarget(take, "Maths"))
+        assertEquals(
+            RecordingFiles.Rename.To(File(tmp.root, "Maths.wav"), parts = listOf(File(tmp.root, "Lecture_part2.wav") to File(tmp.root, "Maths_part2.wav"))),
+            RecordingFiles.renameTarget(take, "Maths"),
+        )
+    }
+
+    @Test
+    fun only_a_wav_has_parts() {
+        val take = file("Draft.m4a")
+        file("Draft_part2.m4a") // a take of its own, as the user named it
+        assertEquals(emptyList<File>(), RecordingFiles.partsOf(take))
+        assertEquals(RecordingFiles.Rename.To(File(tmp.root, "Mix.m4a")), RecordingFiles.renameTarget(take, "Mix"))
+    }
+
+    @Test
+    fun a_rename_to_a_name_with_old_parts_is_refused() {
+        val take = file("Foo.wav")
+        file("Lecture_part3.wav") // an older take's, its first files gone
+        assertEquals(RecordingFiles.Rename.Refused(RecordingFiles.Problem.EXISTS), RecordingFiles.renameTarget(take, "Lecture"))
+    }
+
+    @Test
+    fun a_file_renamed_to_its_own_parts_name_takes_no_part_along() {
+        val take = file("Take.wav")
+        val check = RecordingFiles.renameTarget(take, "Take_part2") as RecordingFiles.Rename.To
+        assertEquals(emptyList<Pair<File, File>>(), check.parts) // worked out before anything moved
     }
 
     @Test
@@ -314,6 +339,11 @@ class RecordingFilesTest {
         // Lecture.wav deleted, its part kept: the next "Lecture" must not look like its start.
         file("Lecture_part2.wav")
         assertEquals(File(tmp.root, "Lecture_2.wav"), StorageUtil.uniqueTakeFile(tmp.root, "Lecture", "wav"))
-        assertEquals(File(tmp.root, "Talk.wav"), StorageUtil.uniqueTakeFile(tmp.root, "Talk", "wav"))
+        // Nor beside a later part, the earlier ones gone.
+        file("Talk_part3.wav")
+        assertEquals(File(tmp.root, "Talk_2.wav"), StorageUtil.uniqueTakeFile(tmp.root, "Talk", "wav"))
+        file("Talk_2_part2_2.wav")
+        assertEquals(File(tmp.root, "Talk_3.wav"), StorageUtil.uniqueTakeFile(tmp.root, "Talk", "wav"))
+        assertEquals(File(tmp.root, "Chat.wav"), StorageUtil.uniqueTakeFile(tmp.root, "Chat", "wav"))
     }
 }

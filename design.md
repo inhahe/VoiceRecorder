@@ -412,9 +412,12 @@ audio could vanish over a read error in its last second.
   written the `activeFile` (the recordings screen leaves it alone, and the notification names
   it); the list shows each part as a recording; the message after the take names what is there
   (`StopReport.parts`: an earlier part may have been renamed or deleted meanwhile). Renaming a
-  take renames its parts with it (`RecordingFiles.partsOf`, `partTargets`: refused if a part's
-  new name is taken), and a new take is never named beside an older take's parts
-  (`StorageUtil.uniqueTakeFile`). A part that can't be made or finished ends the take, keeping
+  take renames its parts with it, all or none (`RecordingFiles.partsOf`, `partTargets`, worked
+  out before anything moves; refused if a part's new name is taken, or the new name has an
+  older take's parts beside it), and not while the take is being made (`activeTakeFiles`: its
+  later parts are named after its first). Only a WAV has parts. A new take is never named beside
+  an older take's parts (`StorageUtil.uniqueTakeFile`, as the pre-record dialog's preview says).
+  A buffer ending partway through a frame leaves it for the next to complete. A part that can't be made or finished ends the take, keeping
   what came before. Elsewhere a WAV is one file, however long.
 - **Cancel still discards.** `Recorder.cancel()` deletes by definition, and is only used when a
   recording fails to start.

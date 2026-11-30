@@ -31,7 +31,8 @@ class PartialRecordingTest {
 
     private val file get() = File(tmp.root, "take.wav")
 
-    private fun startedWav() = WavPcmEncoder(spec, file).also { it.start() }
+    /** A WAV take as the app writes one ([PcmEncoderFactory]: a [WavPartsEncoder]), started. */
+    private fun startedWav() = WavPartsEncoder(spec, file).also { it.start() }
 
     /** The header fields a player relies on, read straight off the disk. */
     private data class Header(val riffSize: Long, val dataSize: Long, val channels: Int, val rate: Int)
@@ -114,7 +115,7 @@ class PartialRecordingTest {
         val enc = WavPcmEncoder(spec, file, riffLimit = 10_000)
         enc.start()
         try {
-            repeat(15) { enc.encode(chunk, chunk.size) }
+            repeat(15) { enc.write(chunk, 0, chunk.size) }
             // Past the limit at the second chunk (17 640 bytes), then every second of sound
             // (88 200 bytes): last at the twelfth, 105 840.
             val cut = WavFields.read(file.readBytes())
@@ -139,7 +140,7 @@ class PartialRecordingTest {
         val enc = WavPcmEncoder(spec, file, riffLimit = 1_000_000)
         enc.start()
         try {
-            repeat(15) { enc.encode(chunk, chunk.size) }
+            repeat(15) { enc.write(chunk, 0, chunk.size) }
             val cut = WavFields.read(file.readBytes())
             assertEquals("RIFF", cut.form)
             assertEquals(0xFFFFFFFFL, cut.dataSize)
@@ -148,10 +149,26 @@ class PartialRecordingTest {
         }
     }
 
+    @Test fun `trying the card leaves the file as it was`() {
+        // As at a part's end on a card, with the limit put low: grown past it, then back.
+        val enc = WavPcmEncoder(spec, file)
+        enc.start()
+        try {
+            enc.write(chunk, 0, chunk.size)
+            assertTrue(enc.canGrowPast(limit = 1_000_000))
+            assertEquals(80L + chunk.size, file.length())
+            enc.write(chunk, 0, chunk.size) // and the next write goes where it would have
+            enc.finish()
+            assertArrayEquals(chunk + chunk, file.readBytes().copyOfRange(80, file.length().toInt()))
+        } finally {
+            enc.abort()
+        }
+    }
+
     @Test fun `the header describes stereo correctly`() {
         val stereo = WavPcmEncoder(spec.copy(channels = 2, sampleRate = 48000), file)
         stereo.start()
-        stereo.encode(chunk, chunk.size)
+        stereo.write(chunk, 0, chunk.size)
         stereo.finish()
         val w = WavFields.read(file.readBytes())
         assertEquals(1, w.formatTag) // PCM

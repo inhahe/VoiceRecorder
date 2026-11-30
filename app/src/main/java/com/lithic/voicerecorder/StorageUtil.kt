@@ -76,14 +76,12 @@ object StorageUtil {
         File(dir, nextAvailableName(base, ext) { File(dir, it).exists() })
 
     /**
-     * A new take's file in [dir], as [uniqueFile], but passing over a name whose first part
-     * (`<name>_part2`) is there too: the parts of an older take, its first file deleted, mustn't
-     * look like the new one's.
+     * A new take's file in [dir], as [uniqueFile], but passing over a name with parts there
+     * already (`<name>_part2`, `_part3`, ...: [RecordingFiles.hasParts]): an older take's, its
+     * first file deleted, mustn't look like the new one's.
      */
     fun uniqueTakeFile(dir: File, base: String, ext: String): File =
-        File(dir, nextAvailableName(base, ext) { name ->
-            File(dir, name).exists() || File(dir, WavPartsEncoder.partBase(name.removeSuffix(".$ext"), 2, ext) + ".$ext").exists()
-        })
+        File(dir, nextAvailableName(base, ext) { name -> File(dir, name).let { it.exists() || RecordingFiles.hasParts(it) } })
 
     private fun firstExistingAncestor(dir: File): File? {
         var d: File? = dir

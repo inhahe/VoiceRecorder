@@ -729,13 +729,17 @@ class MainActivity : AppCompatActivity() {
             } else {
                 getString(R.string.saved_as, file.name)
             }
-            val message = saved + (parts?.let { " $it" } ?: "")
-            Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG)
+            val message = saved + (parts?.let { "\n$it" } ?: "")
+            // A take split in parts is news worth the time to read.
+            Snackbar.make(binding.root, message, if (parts != null) PARTS_NOTICE_MS else Snackbar.LENGTH_LONG)
                 .setTextMaxLines(5) // the advice, a long file name and the parts need more than the default 2
                 .setAction(R.string.play) {
                     startActivity(Intent(this, RecordingsActivity::class.java).putExtra(RecordingsActivity.EXTRA_PLAY, file.path))
                 }
                 .show()
+        } else {
+            // A clean stop, and nothing there: deleted while it was being made.
+            Snackbar.make(binding.root, R.string.recording_file_gone, Snackbar.LENGTH_LONG).show()
         }
     }
 
@@ -820,6 +824,9 @@ class MainActivity : AppCompatActivity() {
 }
 
 /** The folder picker's fragment tag: while it shows, setting up waits for its answer. */
+/** How long the message after a take split in parts stays up. */
+private const val PARTS_NOTICE_MS = 8_000
+
 private const val PICKER_TAG = "dir_picker"
 
 private const val STATE_WELCOME_SHOWN = "welcomeShown"

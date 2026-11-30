@@ -26,6 +26,7 @@
          The advice comes first so that a long file name, not the advice, is what runs out of room. -->
     <string name="saved_as_clipped">%1$s Saved: %2$s</string>
     <!-- After "Saved: name", for a WAV on a card (FAT32: no file of 4 GB) that went on in parts. -->
+    <string name="recording_file_gone">The recording stopped, but its file is gone: it was deleted while it was being made.</string>
     <string name="saved_in_parts">It went on in %1$s: the card holds no file of 4 GB or more.</string>
     <string name="clipped_input">The input clipped: too loud for the mic.</string>
     <string name="clipped_gain">Audio clipped: try a lower gain.</string>

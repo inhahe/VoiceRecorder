@@ -62,9 +62,10 @@ fun endTake(encoder: PcmEncoder, failure: Throwable?, capturedBytes: Long): Thro
 
 object PcmEncoderFactory {
     /**
-     * The encoder for a take of [spec] into [outputFile]. A WAV on a removable card, which may be
-     * FAT32, goes on in parts past 4 GiB ([WavPartsEncoder]; [onNewPart] is told of each);
-     * elsewhere it is one file, RF64 past 4 GiB.
+     * The encoder for a take of [spec] into [outputFile]. A WAV on a removable card goes on in
+     * parts past 4 GiB if the card turns out to be FAT32, which holds no bigger file
+     * ([WavPartsEncoder]; [onNewPart] is told of each); else, and elsewhere, it is one file, RF64
+     * past 4 GiB.
      */
     fun create(spec: AudioFormatSpec, outputFile: File, onNewPart: (File) -> Unit = {}): PcmEncoder = when (spec.format) {
         AudioFormat.WAV -> WavPartsEncoder(
@@ -106,7 +107,7 @@ class WavPcmEncoder internal constructor(
     private val spec: AudioFormatSpec,
     private val outputFile: File,
     private val riffLimit: Long,
-) : PcmEncoder, WavPart {
+) : WavPart {
 
     constructor(spec: AudioFormatSpec, outputFile: File) : this(spec, outputFile, RIFF_LIMIT)
 
@@ -135,8 +136,6 @@ class WavPcmEncoder internal constructor(
         f.write(header(dataBytes = null))
     }
 
-    override val files: List<File> get() = listOf(outputFile)
-
     /**
      * Whether this file can grow past what FAT32 holds ([FAT32_MAX_FILE]), tried by making it that
      * long and a byte more for a moment, then as it was: Android can't say which file system a
@@ -144,11 +143,18 @@ class WavPcmEncoder internal constructor(
      * which refuses. Asked of a part about to reach that size, so it grows by a few bytes at most.
      * False if the file isn't open.
      */
-    override fun canGrowPastFat32(): Boolean {
+    override fun canGrowPastFat32(): Boolean = canGrowPast(FAT32_MAX_FILE)
+
+    /**
+     * Whether this file can be made [limit] and a byte long ([canGrowPastFat32]; less in the
+     * tests, which can't make a file of 4 GiB), leaving it as it was: its length, and where the
+     * next write goes.
+     */
+    internal fun canGrowPast(limit: Long): Boolean {
         val f = raf ?: return false
         val length = f.length()
         return try {
-            f.setLength(maxOf(length, FAT32_MAX_FILE + 1))
+            f.setLength(maxOf(length, limit + 1))
             true
         } catch (_: java.io.IOException) {
             false // EFBIG: a FAT32 card (or no room for the byte, which comes to the same)
@@ -156,8 +162,6 @@ class WavPcmEncoder internal constructor(
             try { f.setLength(length) } catch (_: java.io.IOException) {}
         }
     }
-
-    override fun encode(data: ByteArray, len: Int) = write(data, 0, len)
 
     /** Appends [length] bytes of [data] from [offset]: whole frames. */
     override fun write(data: ByteArray, offset: Int, length: Int) {
@@ -364,12 +368,38 @@ class WavPartsEncoder internal constructor(
         part.start()
     }
 
+    /** A frame begun at the end of the last buffer, if one was: completed by the next. */
+    private val carry = ByteArray(frameBytes)
+    private var carried = 0
+
     override fun encode(data: ByteArray, len: Int) {
-        // AudioRecord hands over whole frames; a part mustn't end in the middle of one.
-        require(len % frameBytes == 0) { "$len bytes aren't whole $frameBytes-byte frames" }
-        finishError?.let { throw it }
+        // Written in whole frames, so that a part never ends in the middle of one; a buffer that
+        // ends partway through one (AudioRecord's don't) leaves it for the next to complete.
         var offset = 0
-        var left = (len / frameBytes).toLong()
+        var length = len
+        if (carried > 0) {
+            val n = minOf(frameBytes - carried, length)
+            System.arraycopy(data, 0, carry, carried, n)
+            carried += n
+            offset += n
+            length -= n
+            if (carried < frameBytes) return
+            writeFrames(carry, 0, frameBytes)
+            carried = 0
+        }
+        val whole = length / frameBytes * frameBytes
+        writeFrames(data, offset, whole)
+        if (length > whole) {
+            carried = length - whole
+            System.arraycopy(data, offset + whole, carry, 0, carried)
+        }
+    }
+
+    /** Writes [length] bytes of [data] from [offset], whole frames, going on in a new part when one is full. */
+    private fun writeFrames(data: ByteArray, from: Int, length: Int) {
+        finishError?.let { throw it }
+        var offset = from
+        var left = (length / frameBytes).toLong()
         while (left > 0) {
             val part = current ?: return
             if (framesInPart >= partFrames) {
@@ -404,8 +434,9 @@ class WavPartsEncoder internal constructor(
                 finishError = t
             }
         }, "wav-part-finish").apply { start() }
-        val dir = first.absoluteFile.parentFile ?: first
-        val next = StorageUtil.uniqueFile(dir, partBase(first.nameWithoutExtension, files.size + 1, first.extension), first.extension)
+        // Its own name, or (taken) the next free with a _2, _3, ...
+        val canonical = partFile(first, files.size + 1)
+        val next = StorageUtil.uniqueFile(canonical.parentFile ?: canonical, canonical.nameWithoutExtension, canonical.extension)
         onNewPart(next)
         try {
             open(next)
@@ -459,9 +490,17 @@ class WavPartsEncoder internal constructor(
             // Room for ".ext" and a "_99" should the name be taken.
             val room = MAX_NAME_BYTES - suffix.length - (extension.length + 1) - 3
             var b = base
-            while (b.isNotEmpty() && b.toByteArray(Charsets.UTF_8).size > room) b = b.dropLast(1)
+            // A whole character at a time: an emoji is two UTF-16 units, never to be parted.
+            while (b.isNotEmpty() && b.toByteArray(Charsets.UTF_8).size > room) b = b.substring(0, b.offsetByCodePoints(b.length, -1))
             return b + suffix
         }
+
+        /**
+         * Part [n] (from 2) of the take whose first file is [first], as it is named: the one rule
+         * for the encoder, the recordings screen's renaming and a new take's name.
+         */
+        fun partFile(first: File, n: Int): File =
+            File(first.absoluteFile.parentFile, partBase(first.nameWithoutExtension, n, first.extension) + "." + first.extension)
     }
 }
 

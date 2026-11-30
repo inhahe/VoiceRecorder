@@ -1,0 +1,1 @@
+Renaming a WAV that went on in parts on an SD card renames its parts with it, all or none, and only WAVs have parts. A take is never named beside an older take's parts. The message after a take in parts stays up longer.

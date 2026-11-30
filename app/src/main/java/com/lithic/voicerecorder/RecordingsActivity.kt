@@ -352,9 +352,11 @@ class RecordingsActivity : AppCompatActivity() {
 
     private fun onRowMenu(row: Row, anchor: View) {
         val recording = row.file == RecordingService.activeFile
+        // A take still being made in parts: its later parts are named after its first.
+        val ofTake = row.file in RecordingService.activeTakeFiles
         PopupMenu(this, anchor).apply {
             menu.add(0, MENU_SHARE, 0, R.string.recording_share).isEnabled = !recording
-            menu.add(0, MENU_RENAME, 1, R.string.recording_rename).isEnabled = !recording
+            menu.add(0, MENU_RENAME, 1, R.string.recording_rename).isEnabled = !ofTake
             menu.add(0, MENU_DELETE, 2, R.string.recording_delete).isEnabled = !recording
             setOnMenuItemClickListener {
                 when (it.itemId) {
@@ -416,18 +418,9 @@ class RecordingsActivity : AppCompatActivity() {
                     )
                     RecordingFiles.Rename.Unchanged -> dialog.dismiss()
                     is RecordingFiles.Rename.To -> {
-                        if (file == RecordingService.activeFile) {
+                        if (file in RecordingService.activeTakeFiles) {
                             dialog.dismiss() // the take started meanwhile
-                        } else if (RecordingFiles.rename(file, check.target)) {
-                            player.renamed(file, check.target)
-                            RecordingLengths.renamed(file, check.target)
-                            // Its parts go with it, so they keep its name: <new name>_part2, ...
-                            for ((part, to) in RecordingFiles.partTargets(file, check.target)) {
-                                if (part != RecordingService.activeFile && RecordingFiles.rename(part, to)) {
-                                    player.renamed(part, to)
-                                    RecordingLengths.renamed(part, to)
-                                }
-                            }
+                        } else if (renameWithParts(file, check)) {
                             dialog.dismiss()
                             refresh()
                         } else {
@@ -438,6 +431,28 @@ class RecordingsActivity : AppCompatActivity() {
             }
         }
         dialog.show()
+    }
+
+    /**
+     * Renames [file] as [to] says, and its parts with it (`<new name>_part2`, ...: worked out
+     * before anything moved, so a file renamed to its own part's name isn't taken for its part).
+     * All or none: should a part not move, what moved goes back. Returns whether it renamed.
+     */
+    private fun renameWithParts(file: File, to: RecordingFiles.Rename.To): Boolean {
+        val moves = listOf(file to to.target) + to.parts
+        val done = ArrayList<Pair<File, File>>()
+        for ((from, target) in moves) {
+            if (!RecordingFiles.rename(from, target)) {
+                for ((back, moved) in done.asReversed()) RecordingFiles.rename(moved, back)
+                return false
+            }
+            done.add(from to target)
+        }
+        for ((from, target) in done) {
+            player.renamed(from, target)
+            RecordingLengths.renamed(from, target)
+        }
+        return true
     }
 
     /**
