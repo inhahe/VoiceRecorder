@@ -224,7 +224,7 @@ class WavPcmEncoder internal constructor(
         /** Whether [dataBytes] of samples make the file too large for RIFF's sizes ([riffLimit]): RF64. */
         private fun needsRf64(dataBytes: Long, riffLimit: Long): Boolean = dataBytes + HEADER_BYTES - 8 > riffLimit
 
-        /** Free space [canGrowPast] wants beyond the growth: a cluster, exFAT's largest. */
+        /** Free space [canGrowPastFat32] wants beyond the growth: a cluster, exFAT's largest. */
         private const val TRY_FREE_MARGIN_BYTES = 32L shl 20
 
         /** More than 32 bits can say, and a RIFF header's sizes would wrap. */
@@ -317,19 +317,19 @@ interface WavPart {
  * holds files of any size, and the take stays one file, RF64 past 4 GiB, as it is on the phone's
  * own storage. Below [partBytes] it is [first] alone, as [WavPcmEncoder] writes it.
  *
- * A card believed to hold big files that refuses a part past FAT32's size after all is taken
- * back to parts ([CardAnswer.refutedBy]).
+ * A yes believed (the card's mount, or a memory) is still tried at the first part's end, at a few
+ * bytes' growth: a storage layer that caches writes may refuse them only at their close. A card
+ * believed to hold big files that refuses a part past FAT32's size after all is taken back to
+ * parts all the same ([CardAnswer.refutedBy]).
  *
- * The writing is done on a thread of its own ([WriteQueue]): the sound handed over is copied and
- * written after what came before, parts finished and made there too, so that the card's stalls
- * (a part's close writing back through Android's storage layer, a busy card) never hold up the
- * capture thread, whose microphone buffer holds a second ([PcmRecorder]). A write that fails, or
- * a part that can't be made or finished, fails the take at the next [encode] (or [finish]), as a
- * failed write did: what came before is kept.
+ * A write that fails, or a part that can't be made or finished, throws, failing the take: what
+ * came before is kept. [PcmRecorder] calls it on a thread of its own, not the capture thread, so
+ * that the card's stalls (a part's close writing back through Android's storage layer, a busy
+ * card) never hold up the microphone.
  *
  * @param card what the take knows of whether its removable card holds files of 4 GiB
  *   ([CardFiles]); null for storage that isn't one, where the WAV is one file.
- * @param onNewPart told of each part after the first, on the capture thread, as it is made.
+ * @param onNewPart told of each part after the first, as it is made, on the thread that encodes.
  * @param partBytes the most sound one part on [card] may hold until it is known to hold big
  *   files: [FAT32_PART_BYTES], less in the tests.
  * @param makePart one part's file: a [WavPcmEncoder]; the tests' fakes don't grow to 4 GiB to
@@ -357,11 +357,6 @@ class WavPartsEncoder internal constructor(
         require(cardPartFrames > 0) { "a part of $partBytes bytes holds no $frameBytes-byte frame" }
     }
 
-    /** The writing, after [start]: every part's file is written, finished and made there. */
-    private val disk = WriteQueue("wav-writer", MAX_QUEUED_BYTES)
-    /** [finish] or [abort] has been called: the writing is over. */
-    private var over = false
-
     private var current: WavPart? = null
     private var framesInPart = 0L
     private val made = ArrayList<File>()
@@ -383,14 +378,7 @@ class WavPartsEncoder internal constructor(
     private val carry = ByteArray(frameBytes)
     private var carried = 0
 
-    /** Hands the buffer over, copied, to be written after what came before; throws if the writing has failed. */
     override fun encode(data: ByteArray, len: Int) {
-        val sound = data.copyOf(len)
-        disk.submit(len.toLong()) { encodeNow(sound, len) }
-    }
-
-    /** [encode], on the writing's thread. */
-    private fun encodeNow(data: ByteArray, len: Int) {
         // Written in whole frames, so that a part never ends in the middle of one; a buffer that
         // ends partway through one (AudioRecord's don't) leaves it for the next to complete.
         var offset = 0
@@ -420,13 +408,15 @@ class WavPartsEncoder internal constructor(
         while (left > 0) {
             val part = current ?: return
             if (framesInPart >= partFrames) {
-                // Known, or tried now; a try that can't tell splits, as on FAT32, and is made
-                // again at the next part's end.
+                // Tried, unless the card is known not to hold big files: a yes believed is
+                // confirmed too. A try that can't tell leaves what was known: a yes stands; else
+                // this splits, as on FAT32, and the next part's end tries again.
                 val onCard = checkNotNull(card) // a part has a limit only on a card
-                val big = onCard.bigFiles ?: part.canGrowPastFat32().also {
-                    if (it != null) onCard.learnt(it) else onCard.couldNotTell("a full WAV part's try: the card too full for it, or failing")
+                if (onCard.bigFiles != false) {
+                    val found = part.canGrowPastFat32()
+                    if (found != null) onCard.found(found) else onCard.couldNotTell("a full WAV part's try: the card too full for it, or failing")
                 }
-                if (big == true) {
+                if (onCard.bigFiles == true) {
                     // Not FAT32 after all: one file, RF64 past 4 GiB.
                     partFrames = Long.MAX_VALUE
                     continue
@@ -471,45 +461,22 @@ class WavPartsEncoder internal constructor(
         }
     }
 
-    /**
-     * Waits for what was handed over to be written, then finishes the part being written: also
-     * after the writing failed, keeping what it got. Throws what failed, if anything did.
-     */
     override fun finish() {
-        if (over) return
-        val failure = endWriting()
         val part = current
         current = null
-        try {
-            part?.finish()
-        } catch (t: Throwable) {
-            if (failure == null) throw t
-            failure.addSuppressed(t)
-        }
-        failure?.let { throw it }
+        part?.finish()
     }
 
     /** Deletes every part: only for a take with nothing worth keeping ([endTake]). */
     override fun abort() {
-        if (!over) endWriting()
         current?.abort()
         current = null
         for (f in files) f.delete()
     }
 
-    /** Ends the writing, waiting for what is queued; what failed, if anything did. */
-    private fun endWriting(): Throwable? {
-        over = true
-        disk.finish()
-        return runCatching { disk.await() }.exceptionOrNull()
-    }
-
     companion object {
         /** The most sound a part on FAT32 holds: the file, header and all, under 4 GiB. */
         const val FAT32_PART_BYTES = CardFiles.FAT32_MAX_FILE - WavPcmEncoder.HEADER_BYTES
-
-        /** Sound that may wait to be written: over a minute of it at the highest rate offered. */
-        private const val MAX_QUEUED_BYTES = 64L shl 20
 
         /** The most bytes a file name may have (the name alone, as UTF-8): Android's file systems' limit. */
         const val MAX_NAME_BYTES = 255

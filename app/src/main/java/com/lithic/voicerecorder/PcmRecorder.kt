@@ -89,9 +89,9 @@ class PcmRecorder(
         if (minBuffer == AudioRecord.ERROR || minBuffer == AudioRecord.ERROR_BAD_VALUE) {
             throw IllegalStateException("Sample rate ${spec.sampleRate} not supported for PCM capture")
         }
-        // A second of buffer at least: the input must outlast a stall of the thread that reads it,
-        // which also encodes and writes the file (a WAV's next part made on a card, say), or
-        // the sound lost there is a gap in the take.
+        // A second of buffer at least: the input must outlast a stall of the thread that reads it
+        // (the encoding and writing are on a thread of their own, but a phone can still stall
+        // it), or the sound lost there is a gap in the take.
         val bufferSize = maxOf(minBuffer * 2, spec.sampleRate * spec.frameBytes)
 
         val ar = AudioRecord(
@@ -127,6 +127,15 @@ class PcmRecorder(
         recording = true
         ar.startRecording()
 
+        // The encoding and the writing, on a thread of their own: the capture thread copies each
+        // buffer, hands it over and goes back to the microphone, so that neither a codec falling
+        // behind nor the card's stalls (a WAV part's close writing back through the storage
+        // layer, a busy card) hold it up. A failure there fails the take at the next hand-over.
+        val disk = WriteQueue("pcm-encode", QUEUED_SECONDS.toLong() * spec.sampleRate * spec.frameBytes)
+        // Bytes the encoder has taken: what the take holds, as endTake must know (read once the
+        // queue's thread has ended).
+        var encoded = 0L
+
         val loop = CaptureLoop(
             buffer = ByteArray(CaptureLoop.readBytes(spec.sampleRate, spec.channels, bufferSize)),
             read = { ar.read(it, 0, it.size) },
@@ -134,7 +143,11 @@ class PcmRecorder(
                 // Gain first, so the file, the meter and the clip warnings all agree.
                 val clipped = Gain.apply(buffer, read, gainLinear)
                 if (clipped.any) clips = clips.add(clipped, SystemClock.elapsedRealtime())
-                enc.encode(buffer, read)
+                val sound = buffer.copyOf(read)
+                disk.submit(read.toLong()) {
+                    enc.encode(sound, read)
+                    encoded += read
+                }
                 analyzer?.push(buffer, read, spec.channels, spec.sampleRate)
             },
             clearMeter = { analyzer?.reset() },
@@ -147,9 +160,18 @@ class PcmRecorder(
             } catch (t: Throwable) {
                 failure = t
             }
-            // Finalise what was captured, error or not. Only a take that failed before capturing
-            // anything is thrown away. (resume() can also have set `failure`, from the main thread.)
-            failure = endTake(enc, failure, loop.captured)
+            // What was handed over is encoded first: the take ends with all of it, or with what
+            // failed there.
+            disk.finish()
+            try {
+                disk.await()
+            } catch (t: Throwable) {
+                if (failure == null) failure = t
+            }
+            // Finalise what was encoded, error or not. Only a take that failed before the encoder
+            // took anything is thrown away. (resume() can also have set `failure`, from the main
+            // thread.)
+            failure = endTake(enc, failure, encoded)
             // Tell the owner straight away, rather than leave the screen saying "Recording…" over a
             // stream that has stopped.
             if (failure != null) onCaptureFailed?.invoke()
@@ -197,6 +219,11 @@ class PcmRecorder(
         try { encoder?.abort() } catch (_: Throwable) {}
         analyzer?.reset()
         for (f in files) f.delete()
+    }
+
+    private companion object {
+        /** How many seconds of sound may wait to be encoded and written: past that the card isn't slow but gone. */
+        const val QUEUED_SECONDS = 15
     }
 
     private fun releaseAudioRecord() {

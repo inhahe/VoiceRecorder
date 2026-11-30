@@ -74,7 +74,8 @@ object CardFiles {
     /**
      * What a take in [dir] (a canonical path on a removable card of [totalBytes]) starts out
      * knowing of the card: what its mount in [mountInfo] says, else what [remembered] has under
-     * its [memoryKey] from an earlier take, else nothing yet. What the take then finds is handed
+     * its [memoryKey] from an earlier take (a no remembered outranking the mount's yes), else
+     * nothing yet. What the take then finds is handed
      * to [learnt] with that key, to keep under it; null if it has none, when the card finds out
      * afresh each take. A try that can't tell tells [noAnswer] why.
      */
@@ -90,8 +91,12 @@ object CardFiles {
         val type = mountInfo?.let { typeFromMountInfo(it, id) }
         val mounted = holdsBigFiles(type)
         val key = memoryKey(id, totalBytes)
-        val memory = if (mounted == null && key != null) remembered(key) else null
+        // A no a take found outranks the mount's yes (a card that refused a file of 4 GiB through
+        // its storage layer); the mount's no, a yes remembered.
+        val memory = if (mounted != false && key != null) remembered(key) else null
+        val refused = memory == false && mounted == true
         val from = when {
+            refused -> "its mount says $type, but a take found it refuses files of 4 GiB (remembered under $key)"
             mounted != null -> "its mount says $type"
             memory != null -> "remembered under $key"
             else -> "its mount says ${type ?: if (mountInfo == null) "nothing (unreadable)" else "nothing"}: to be tried" +
@@ -101,7 +106,7 @@ object CardFiles {
                     else -> ", and not remembered ($id isn't a serial)"
                 }
         }
-        return CardAnswer(mounted ?: memory, from, noAnswer) { learnt(key, it) }
+        return CardAnswer(if (refused) false else mounted ?: memory, from, noAnswer) { learnt(key, it) }
     }
 
     /**
@@ -211,6 +216,19 @@ class CardAnswer(
     }
 
     /**
+     * What a try of the card found ([big]): learnt, if nothing was known; and a no takes back a yes
+     * believed (from the mount or a memory), the try being the card's own word.
+     */
+    @Synchronized
+    fun found(big: Boolean) {
+        when (bigFiles) {
+            null -> learnt(big)
+            true -> if (!big) takeBack()
+            false -> {}
+        }
+    }
+
+    /**
      * Takes back a yes that [error] belies: a file on the card refused to grow past FAT32's size
      * (EFBIG, [CardFiles.refusedForSize], anywhere among its causes). The card holds no big files
      * after all, for this take and, kept so, its later ones. Whether that was the case: once.
@@ -219,9 +237,14 @@ class CardAnswer(
     fun refutedBy(error: Throwable): Boolean {
         if (bigFiles != true) return false
         if (generateSequence(error) { it.cause }.none { it is IOException && CardFiles.refusedForSize(it) }) return false
+        takeBack()
+        return true
+    }
+
+    /** The card holds no big files after all: so for this take, and kept so. */
+    private fun takeBack() {
         bigFiles = false
         keep(false)
-        return true
     }
 
     /** Keeps [big] for later takes: a convenience, which a take mustn't fail over (it runs on a thread that writes it). */

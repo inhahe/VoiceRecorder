@@ -24,8 +24,6 @@ internal class WriteQueue(name: String, private val maxQueuedBytes: Long) {
     private var failure: Throwable? = null
     /** No more jobs will come: the thread ends once the queue is empty. */
     private var finished = false
-    /** The thread has ended. */
-    private var ended = false
 
     private val thread = Thread(::run, name).apply {
         // Never what keeps a process (or a test run) alive.
@@ -57,10 +55,7 @@ internal class WriteQueue(name: String, private val maxQueuedBytes: Long) {
 
     /** Waits for the thread to end, after [finish]; then throws what failed, if a job did. */
     fun await() {
-        synchronized(lock) {
-            check(finished) { "waiting for a queue that wasn't finished" }
-            while (!ended) lock.wait()
-        }
+        synchronized(lock) { check(finished) { "waiting for a queue that wasn't finished" } }
         thread.join()
         rethrow()
     }
@@ -91,10 +86,8 @@ internal class WriteQueue(name: String, private val maxQueuedBytes: Long) {
             }
         } catch (t: Throwable) {
             // Interrupted, or out of memory: nothing more is written, and the take hears why.
-            synchronized(lock) { if (failure == null) failure = t }
-        } finally {
             synchronized(lock) {
-                ended = true
+                if (failure == null) failure = t
                 lock.notifyAll()
             }
         }

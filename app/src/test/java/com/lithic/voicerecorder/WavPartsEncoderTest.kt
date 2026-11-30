@@ -32,7 +32,7 @@ class WavPartsEncoderTest {
     /**
      * A real part, but one that answers [grows] for the card (null: can't tell), counting the tries
      * in [asked], and fails to finish with [finishError]; refuses writes past [refuseFrom] bytes,
-     * as FAT32 refuses a file of 4 GiB; and waits on [stall] before writing, a card stalled.
+     * as FAT32 refuses a file of 4 GiB.
      */
     private class Part(
         spec: AudioFormatSpec,
@@ -41,7 +41,6 @@ class WavPartsEncoderTest {
         private val asked: IntArray,
         private val finishError: Throwable? = null,
         private val refuseFrom: Int? = null,
-        private val stall: java.util.concurrent.CountDownLatch? = null,
         /** Past this many bytes, writes fail as on a full card. */
         private val failFrom: Int? = null,
     ) : WavPart {
@@ -49,7 +48,6 @@ class WavPartsEncoderTest {
         private var written = 0
         override fun start() = real.start()
         override fun write(data: ByteArray, offset: Int, length: Int) {
-            stall?.await()
             if (refuseFrom != null && written + length > refuseFrom) throw IOException("write failed: EFBIG (File too large)")
             if (failFrom != null && written + length > failFrom) throw IOException("write failed: ENOSPC (No space left on device)")
             real.write(data, offset, length)
@@ -132,16 +130,42 @@ class WavPartsEncoderTest {
     }
 
     @Test
-    fun aCardKnownToHoldBigFilesIsNotTried() {
-        // Its mount said so, or an earlier take found out.
+    fun aCardBelievedToHoldBigFilesIsStillTriedAtThePartsEnd() {
+        // Its mount said so, or an earlier take found out: the try confirms it, at a few bytes.
         val first = File(tmp.root, "Known.wav")
         val asked = IntArray(1)
-        val enc = parts(first, partBytes = 1_000, asked = asked, card = CardAnswer(true))
+        val enc = parts(first, partBytes = 1_000, grows = true, asked = asked, card = CardAnswer(true))
         enc.start()
         repeat(4) { enc.encode(sound(it * 200, 200), 800) }
         enc.finish()
         assertEquals(listOf(first), enc.files)
-        assertEquals(0, asked[0])
+        assertEquals(1, asked[0])
+    }
+
+    @Test
+    fun aBelievedYesTheTryBeliesGoesBackToParts() {
+        // A storage layer that caches writes would take them past 4 GiB and refuse them only at
+        // their close: the try, refused at once, is the card's own word.
+        val first = File(tmp.root, "Belied.wav")
+        val remembered = ArrayList<Boolean>()
+        val card = CardAnswer(true) { remembered.add(it) }
+        val enc = parts(first, partBytes = 400, grows = false, card = card)
+        enc.start()
+        enc.encode(sound(0, 250), 1_000)
+        enc.finish()
+        assertEquals(3, enc.files.size)
+        assertEquals(false, card.bigFiles)
+        assertEquals(listOf(false), remembered)
+    }
+
+    @Test
+    fun aBelievedYesStandsWhenTheTryCantTell() {
+        val first = File(tmp.root, "Stands.wav")
+        val enc = parts(first, partBytes = 400, grows = null, card = CardAnswer(true))
+        enc.start()
+        enc.encode(sound(0, 250), 1_000)
+        enc.finish()
+        assertEquals(listOf(first), enc.files)
     }
 
     @Test
@@ -203,12 +227,10 @@ class WavPartsEncoderTest {
         val full = IOException("No space left on device")
         val enc = parts(first, partBytes = 400, make = { s, f -> if (f == first) Part(s, f, false, IntArray(1)) else throw full })
         enc.start()
-        enc.encode(sound(0, 150), 600) // handed over: the part is made on the writing's thread
-        // Told at the next encode, or the end: as the capture thread ends a take that failed,
-        // what it got is finished, the error told.
-        val thrown = runCatching { enc.encode(sound(150, 1), 4); enc.finish() }.exceptionOrNull()
-        assertSame(full, thrown?.cause)
-        assertSame(thrown, endTake(enc, thrown, capturedBytes = 604))
+        val thrown = runCatching { enc.encode(sound(0, 150), 600) }.exceptionOrNull()
+        assertSame(full, thrown)
+        // As the take ends one that failed: what it got is finished, the error told.
+        assertSame(full, endTake(enc, thrown, capturedBytes = 600))
         assertEquals(400, samples(first).size)
         assertFalse(File(tmp.root, "Broken_part2.wav").exists())
     }
@@ -219,54 +241,31 @@ class WavPartsEncoderTest {
         val removed = IOException("the card was removed")
         val enc = parts(first, partBytes = 400, make = { s, f -> Part(s, f, false, IntArray(1), finishError = removed.takeIf { f == first }) })
         enc.start()
-        enc.encode(sound(0, 150), 600)
-        val thrown = runCatching { enc.finish() }.exceptionOrNull()
-        assertSame(removed, thrown?.cause)
+        val thrown = runCatching { enc.encode(sound(0, 150), 600) }.exceptionOrNull()
+        assertSame(removed, thrown)
         assertEquals("no part after it", listOf(first), enc.files)
-        // As the capture thread ends a take that failed: the error told, what it got kept.
-        assertSame(thrown, endTake(enc, thrown, capturedBytes = 600))
+        // As the take ends one that failed: the error told, what it got kept.
+        assertSame(removed, endTake(enc, thrown, capturedBytes = 600))
         assertEquals(400, samples(first).size)
     }
 
     @Test
-    fun aStalledCardDoesntHoldUpTheCapture() {
-        // The capture thread hands the sound over and goes back to the microphone; the card catches up.
-        // (The card comes back by itself after a while, so that a WAV written in place can't hang.)
-        val first = File(tmp.root, "Slow.wav")
-        val stall = java.util.concurrent.CountDownLatch(1)
-        val cameBack = java.util.concurrent.atomic.AtomicBoolean(false)
-        kotlin.concurrent.thread(isDaemon = true) {
-            Thread.sleep(2_000)
-            cameBack.set(true)
-            stall.countDown()
-        }
-        val enc = parts(first, partBytes = 4_000, make = { s, f -> Part(s, f, false, IntArray(1), stall = stall) })
-        enc.start()
-        repeat(3) { enc.encode(sound(it * 100, 100), 400) }
-        assertFalse("handed over without waiting for the card", cameBack.get())
-        stall.countDown()
-        enc.finish()
-        assertArrayEquals(sound(0, 300), samples(first))
-    }
-
-    @Test
     fun aWriteThatFailsKeepsWhatCameBefore() {
-        // The card full: the take fails at its next buffer, and the part keeps what it got.
+        // The card full: the take fails, and the part keeps what it got.
         val first = File(tmp.root, "Full.wav")
         val enc = parts(first, partBytes = 4_000, make = { s, f -> Part(s, f, false, IntArray(1), failFrom = 400) })
         enc.start()
         enc.encode(sound(0, 100), 400)
-        enc.encode(sound(100, 100), 400) // fails, on the writing's thread
-        // Told at the next encode or, as here, the end.
-        val thrown = runCatching { enc.finish() }.exceptionOrNull()
+        val thrown = runCatching { enc.encode(sound(100, 100), 400) }.exceptionOrNull()
         assertTrue("$thrown", thrown is IOException)
-        assertSame(thrown, endTake(enc, thrown, capturedBytes = 800))
+        assertSame(thrown, endTake(enc, thrown, capturedBytes = 400))
         assertArrayEquals(sound(0, 100), samples(first))
     }
 
     @Test
     fun aCardWronglyBelievedToHoldBigFilesGoesBackToParts() {
-        // Believed (a memory gone wrong, say), but its part is refused past FAT32's size.
+        // Believed (a memory gone wrong, say), and the try passing, but its part is refused past
+        // FAT32's size: the refusal is the backstop.
         val first = File(tmp.root, "Wrong.wav")
         val remembered = ArrayList<Boolean>()
         val card = CardAnswer(true) { remembered.add(it) }

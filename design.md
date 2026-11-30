@@ -27,8 +27,11 @@ MainActivity ──binds──> RecordingService ──owns──> Recorder (Pcm
   minimum, if that is more): reading the whole buffer at once handed the meter its analyses in
   bursts, so it moved in steps. `AudioRecord` keeps the whole buffer either way, so a late read
   loses nothing, and a stall of the capture thread up to a second loses no sound; both encoders
-  take chunks of any size. The WAV is written on a thread of its own (`WavPartsEncoder`, through
-  a `WriteQueue`), so the card's stalls don't stall the capture thread at all. The MediaCodec encoder takes only the output that is ready
+  take chunks of any size. The encoder runs on a thread of its own (`PcmRecorder`, through a
+  `WriteQueue` holding up to 15 s of sound): the capture thread copies each buffer and hands it
+  over, so neither a codec falling behind nor the card's stalls hold it up. A failure there fails
+  the take at the next hand-over, and the take keeps what the encoder took (`endTake` counts
+  that, not what was captured). The MediaCodec encoder takes only the output that is ready
   while recording, rather than waiting up to 10 ms for more after every read, so the capture
   thread spends its time reading. Feeding the codec can still wait for a free input buffer, when
   the codec falls behind.
@@ -419,11 +422,13 @@ audio could vanish over a read error in its last second.
   4 GiB; on FAT32 the part ends there, on a frame, and the take goes on in `<name>_part2.wav`,
   `_part3`, ... (a name taken is passed over, and shortened if need be to fit the 255-byte limit:
   `partBase`), each a whole WAV of its own. The full part is finished, and the next made, on the
-  WAV's own writing thread, as every write is (`WriteQueue`, up to 64 MB of sound waiting): a
-  part's close can write back what the storage layer holds, and making one updates the card's
-  directory, which the capture thread must not wait for. A card believed to hold big files that
-  refuses a part past FAT32's size after all (EFBIG) is taken back to parts, the take going on,
-  and kept so for the card (`CardAnswer.refutedBy`). The service makes the part being
+  encoder's thread, as every write is: a part's close can write back what the storage layer
+  holds, and making one updates the card's directory, which the capture thread must not wait
+  for. A yes believed (the mount, a memory) is still tried at the first part's end, a few bytes'
+  growth, since a storage layer that caches writes may refuse them only at their close; a try
+  refused takes it back (`CardAnswer.found`), and a no a take found outranks the mount's yes in
+  the take after. A card that refuses a part's write past FAT32's size (EFBIG) is taken back to
+  parts all the same, the take going on (`CardAnswer.refutedBy`). The service makes the part being
   written the `activeFile` (the recordings screen leaves it alone, and the notification names
   it); the list shows each part as a recording; the message after the take names what is there
   (`StopReport.parts`: an earlier part may have been renamed or deleted meanwhile). Renaming a
@@ -573,9 +578,12 @@ take that doesn't end cleanly leaves on disk (`endTake`, and the WAV header befo
 `java.io`, so it runs there for real), `WavHeaderTest` for the header itself (RIFF, the edge, RF64
 and its `ds64`), `WavPartsEncoderTest` for a WAV in parts (split on frames, each part whole,
 one file on a card that holds big files, a card known either way not tried, a try that can't
-tell, a name taken, a part that can't be made or finished, names that must fit, a full FAT32
-part being RIFF under 4 GiB), `CardFilesTest` for what a card holds (the mount table's lines,
-sdfat's `fs=`, the try's read-back, refusals and restore, the memory's order),
+tell, a believed yes tried and belied, a write refused past FAT32's size going back to parts, a
+write that fails keeping what came before, a name taken, a part that can't be made or finished,
+names that must fit, a full FAT32 part being RIFF under 4 GiB), `CardFilesTest` for what a card
+holds (the mount table's lines, sdfat's `fs=`, the try's read-back, refusals and restore, the
+memory's order and key, a refuted yes), `WriteQueueTest` for the encoder's thread (order, a
+stalled disk not holding up the hand-over, a full queue, a failure told),
 `RecordingFilesTest` for the recordings
 list, the rename rules (a take's parts with it) and a WAV's length (finished, cut off, claiming
 more than is there, RF64, a `ds64` size that can't be, a size left unknown past 4 GiB; the

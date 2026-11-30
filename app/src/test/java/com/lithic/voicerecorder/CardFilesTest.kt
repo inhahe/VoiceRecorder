@@ -240,7 +240,29 @@ class CardFilesTest {
         val vfat = answerFor("/storage/1234-ABCD/Movies", card("vfat"), remembered = true)
         assertEquals(false, vfat.bigFiles)
         assertEquals("its mount says vfat", vfat.from)
-        assertEquals(true, answerFor("/storage/1234-ABCD/Movies", card("exfat"), remembered = false).bigFiles)
+        assertEquals(true, answerFor("/storage/1234-ABCD/Movies", card("exfat"), remembered = null).bigFiles)
+    }
+
+    @Test
+    fun aRefusalRememberedOutranksTheMountsYes() {
+        // A take on this card was refused a file of 4 GiB, its mount saying exfat all the same.
+        val got = answerFor("/storage/1234-ABCD/Movies", card("exfat"), remembered = false)
+        assertEquals(false, got.bigFiles)
+        assertTrue(got.from, got.from.contains("refuses"))
+    }
+
+    @Test
+    fun whatATryFindsIsLearntOrTakesBackABelievedYes() {
+        val remembered = ArrayList<Boolean>()
+        CardAnswer(null) { remembered.add(it) }.also { it.found(true) }.let { assertEquals(true, it.bigFiles) }
+        val believed = CardAnswer(true) { remembered.add(it) }
+        believed.found(false)
+        assertEquals(false, believed.bigFiles)
+        // A believed no isn't overturned by a try (FAT32 can't hold such a file at all).
+        val no = CardAnswer(false) { remembered.add(it) }
+        no.found(true)
+        assertEquals(false, no.bigFiles)
+        assertEquals(listOf(true, false), remembered)
     }
 
     @Test

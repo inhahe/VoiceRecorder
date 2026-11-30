@@ -25,19 +25,25 @@ class WriteQueueTest {
     @Test(timeout = TIMEOUT_MS)
     fun aStalledDiskDoesNotHoldUpWhoeverHandsOverTheBytes() {
         val q = WriteQueue("test", maxQueuedBytes = 1_000)
-        // The disk stalls for a second (a slow card, a push to it)...
-        val handOver = millis {
-            q.submit(100) { Thread.sleep(1_000) }
-            q.submit(100) {}
-            q.submit(0) {}
+        // The disk stalls (a slow card, a push to it) until let go: by itself after a while, should
+        // a hand-over have waited for it.
+        val stall = CountDownLatch(1)
+        val cameBack = java.util.concurrent.atomic.AtomicBoolean(false)
+        kotlin.concurrent.thread(isDaemon = true) {
+            Thread.sleep(2_000)
+            cameBack.set(true)
+            stall.countDown()
         }
+        val written = Collections.synchronizedList(ArrayList<Int>())
+        q.submit(100) { stall.await(); written.add(1) }
+        q.submit(100) { written.add(2) }
+        q.submit(0) { written.add(3) }
         // ...and whoever hands the bytes over doesn't wait for it.
-        assertTrue("$handOver ms", handOver < 300)
-        val all = millis {
-            q.finish()
-            q.await()
-        }
-        assertTrue("$all ms", all >= 500)
+        assertTrue("handed over while the disk stalled", !cameBack.get())
+        stall.countDown()
+        q.finish()
+        q.await()
+        assertEquals(listOf(1, 2, 3), written)
     }
 
     @Test(timeout = TIMEOUT_MS)

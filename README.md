@@ -189,6 +189,7 @@ debugKeystore=D:/path/to/debug.keystore
 | `AudioFormatSpec.kt` | Format enum (incl. each format's encoder mime) + resolved spec; candidate rate/bitrate lists, kHz labelling, rate snapping, bytes/second estimation. |
 | `SampleRateSupport.kt` | Probes which sample rates this device can actually record in each format — capture and encoder each get a veto. Cached per format+channels. |
 | `Settings.kt` | SharedPreferences-backed defaults, save dir, filename pattern, recent-filename MRU list, and what takes found of each card (`cardBigFiles`, by its serial and size). |
+| `WriteQueue.kt` | Shared with the video recorder: jobs run in order on a thread of their own, so the capture thread hands each buffer to the encoder there and goes back to the microphone (`PcmRecorder`); the first failure is told to the next caller. |
 | `CardFiles.kt` | Shared with the video recorder: whether a removable card holds files of 4 GiB, read from its mount in `/proc/self/mountinfo`, remembered per card, or tried by growing a file past FAT32's limit for a moment (`canGrowPast`); `CardAnswer`, what one take knows of its card. |
 | `StorageUtil.kt` | Free-space / available-recording-time helpers, unique-filename resolution (a new take never beside an older take's parts), and whether a folder is on a removable card. |
 | `PermissionUtil.kt` | Mic / notification / storage (incl. All-files-access) permission logic. |

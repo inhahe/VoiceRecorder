@@ -39,8 +39,9 @@ interface Recorder {
     var onCaptureFailed: (() -> Unit)?
 
     /**
-     * Called on the capture thread when a WAV on a card goes on in a new part (`<name>_part2.wav`,
-     * ...: [WavPartsEncoder]), as it is made: the file being written from now on.
+     * Called when a WAV on a card goes on in a new part (`<name>_part2.wav`, ...:
+     * [WavPartsEncoder]), as it is made: the file being written from now on. On the thread that
+     * encodes and writes the take, neither the main thread nor the capture thread.
      */
     var onNewPart: ((File) -> Unit)?
 

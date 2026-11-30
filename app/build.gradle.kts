@@ -17,8 +17,8 @@ android {
         // Single source of truth for the version. Bump on every change (see CLAUDE.md):
         // versionName is the semver shown to users and used for the GitHub release tag,
         // versionCode must strictly increase or Android refuses the update.
-        versionCode = 59
-        versionName = "0.21.2"
+        versionCode = 60
+        versionName = "0.21.3"
     }
 
     // F-Droid: no Google-encrypted dependency list in the APK signing block (F-Droid's
