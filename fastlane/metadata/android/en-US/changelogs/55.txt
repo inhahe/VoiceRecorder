@@ -1,0 +1,1 @@
+Internal tidying shared with the Video Recorder: the PCM frame size worked out in one place, and a part of a long WAV on a card always finished, even if the phone is short of threads.

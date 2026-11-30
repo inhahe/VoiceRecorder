@@ -93,7 +93,7 @@ class SpectrumAnalyzer {
                 geometry = it
                 reset()
             }
-        val frameBytes = 2 * channels
+        val frameBytes = AudioFormatSpec.frameBytes(channels)
         val end = offset + len
         var i = offset
         while (i + frameBytes <= end) {

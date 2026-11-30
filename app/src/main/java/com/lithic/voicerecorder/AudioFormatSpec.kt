@@ -57,11 +57,23 @@ data class AudioFormatSpec(
         // Lossy: size is driven by the target bitrate, container overhead is negligible here.
         bitrateKbps.toLong() * 1000L / 8L
     } else {
-        // WAV/PCM 16-bit: sampleRate * channels * 2 bytes.
-        sampleRate.toLong() * channels.toLong() * 2L
+        // WAV/PCM 16-bit: whole frames a second.
+        sampleRate.toLong() * frameBytes(channels)
     }
 
+    /** One frame of this sound's 16-bit PCM: [frameBytes] of its channels. */
+    val frameBytes: Int get() = frameBytes(channels)
+
     companion object {
+        /** The bytes of one 16-bit sample. */
+        const val BYTES_PER_SAMPLE = 2
+
+        /**
+         * One frame of 16-bit PCM, all [channels]: what the capture reads and the WAV holds, the
+         * one place it is worked out.
+         */
+        fun frameBytes(channels: Int): Int = channels * BYTES_PER_SAMPLE
+
         /**
          * *Candidate* rates. This is not what any given recording can use: [SampleRateSupport]
          * narrows it per format and per device, because the encoder and the capture path each get a

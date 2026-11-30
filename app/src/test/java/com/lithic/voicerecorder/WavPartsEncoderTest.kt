@@ -184,7 +184,7 @@ class WavPartsEncoderTest {
     fun aFullFat32PartIsAWholeRiffWavUnder4GiB() {
         assertTrue(WavPcmEncoder.HEADER_BYTES + WavPartsEncoder.FAT32_PART_BYTES <= WavPcmEncoder.FAT32_MAX_FILE)
         for (channels in listOf(1, 2)) {
-            val frame = WavPcmEncoder.frameBytes(channels)
+            val frame = AudioFormatSpec.frameBytes(channels)
             val data = WavPartsEncoder.FAT32_PART_BYTES / frame * frame
             assertEquals("RIFF", WavFields.read(WavPcmEncoder.header(48_000, channels, data)).form)
         }

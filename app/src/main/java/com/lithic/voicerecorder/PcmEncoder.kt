@@ -118,7 +118,7 @@ class WavPcmEncoder internal constructor(
     private var raf: RandomAccessFile? = null
 
     /** One frame's bytes, all channels. */
-    private val blockAlign = frameBytes(spec.channels)
+    private val blockAlign = spec.frameBytes
 
     /** Bytes of sound a second: the `fmt ` chunk's byte rate, and how often the header is kept current. */
     private val byteRate = spec.sampleRate.toLong() * blockAlign
@@ -150,18 +150,7 @@ class WavPcmEncoder internal constructor(
      * tests, which can't make a file of 4 GiB), leaving it as it was: its length, and where the
      * next write goes.
      */
-    internal fun canGrowPast(limit: Long): Boolean {
-        val f = raf ?: return false
-        val length = f.length()
-        return try {
-            f.setLength(maxOf(length, limit + 1))
-            true
-        } catch (_: java.io.IOException) {
-            false // EFBIG: a FAT32 card (or no room for the byte, which comes to the same)
-        } finally {
-            try { f.setLength(length) } catch (_: java.io.IOException) {}
-        }
-    }
+    internal fun canGrowPast(limit: Long): Boolean = raf?.let { canGrowPast(it, limit) } ?: false
 
     /** Appends [length] bytes of [data] from [offset]: whole frames. */
     override fun write(data: ByteArray, offset: Int, length: Int) {
@@ -211,7 +200,7 @@ class WavPcmEncoder internal constructor(
 
     companion object {
         const val HEADER_BYTES = 80
-        private const val BITS_PER_SAMPLE = 16
+        private const val BITS_PER_SAMPLE = AudioFormatSpec.BYTES_PER_SAMPLE * 8
 
         /** The largest size RIFF's 32-bit fields can say. */
         const val RIFF_LIMIT = 0xFFFFFFFFL
@@ -219,8 +208,25 @@ class WavPcmEncoder internal constructor(
         /** Whether [dataBytes] of samples make the file too large for RIFF's sizes ([riffLimit]): RF64. */
         private fun needsRf64(dataBytes: Long, riffLimit: Long): Boolean = dataBytes + HEADER_BYTES - 8 > riffLimit
 
-        /** One frame's bytes, all [channels]: 16-bit samples. */
-        fun frameBytes(channels: Int): Int = channels * BITS_PER_SAMPLE / 8
+
+        /**
+         * Whether [f] can be made [limit] and a byte long, tried and then put back as it was: its
+         * length, and where its next write goes (`setLength` leaves the position alone unless
+         * it shortens the file past it, which putting it back doesn't). It grows by what lies
+         * between its length and [limit] for that moment: on exFAT those clusters are taken,
+         * and older drivers write zeros into them, so it is asked close to [limit].
+         */
+        internal fun canGrowPast(f: RandomAccessFile, limit: Long): Boolean {
+            val length = f.length()
+            return try {
+                f.setLength(maxOf(length, limit + 1))
+                true
+            } catch (_: java.io.IOException) {
+                false // EFBIG: a FAT32 card (or no room for the bytes, which comes to the same)
+            } finally {
+                try { f.setLength(length) } catch (_: java.io.IOException) {}
+            }
+        }
 
         /** More than 32 bits can say, and a RIFF header's sizes would wrap. */
         private fun checkRiffLimit(riffLimit: Long) =
@@ -244,7 +250,7 @@ class WavPcmEncoder internal constructor(
          */
         internal fun header(sampleRate: Int, channels: Int, dataBytes: Long?, riffLimit: Long = RIFF_LIMIT): ByteArray {
             checkRiffLimit(riffLimit)
-            val blockAlign = frameBytes(channels)
+            val blockAlign = AudioFormatSpec.frameBytes(channels)
             val riffSize = dataBytes?.let { it + HEADER_BYTES - 8 }
             val rf64 = dataBytes != null && needsRf64(dataBytes, riffLimit)
             return ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply {
@@ -336,7 +342,7 @@ class WavPartsEncoder internal constructor(
     constructor(spec: AudioFormatSpec, first: File, partBytes: Long = Long.MAX_VALUE, onNewPart: (File) -> Unit = {}) :
         this(spec, first, partBytes, onNewPart, { s, f -> WavPcmEncoder(s, f) })
 
-    private val frameBytes = WavPcmEncoder.frameBytes(spec.channels)
+    private val frameBytes = spec.frameBytes
     private var partFrames = partBytes / frameBytes
 
     init {
@@ -426,7 +432,8 @@ class WavPartsEncoder internal constructor(
     /** Ends the full [part] (on a thread of its own) and goes on in the next. */
     private fun goOnInNext(part: WavPart) {
         awaitFinishing() // the one before: hours ago
-        current = null
+        // Started before the part is let go of: if no thread can be had, the take ends with the
+        // part still its own, to be finished as it ends.
         finishing = Thread({
             try {
                 part.finish()
@@ -434,6 +441,7 @@ class WavPartsEncoder internal constructor(
                 finishError = t
             }
         }, "wav-part-finish").apply { start() }
+        current = null
         // Its own name, or (taken) the next free with a _2, _3, ...
         val canonical = partFile(first, files.size + 1)
         val next = StorageUtil.uniqueFile(canonical.parentFile ?: canonical, canonical.nameWithoutExtension, canonical.extension)
@@ -526,7 +534,7 @@ class MediaCodecPcmEncoder(
     private var muxerStarted = false
     private val bufferInfo = MediaCodec.BufferInfo()
 
-    private val bytesPerFrame = WavPcmEncoder.frameBytes(spec.channels)
+    private val bytesPerFrame = spec.frameBytes
     private var totalFramesFed = 0L
     private var sawInputEos = false
     private var sawOutputEos = false
