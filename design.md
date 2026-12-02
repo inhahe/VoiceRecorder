@@ -584,7 +584,8 @@ write that fails keeping what came before, a name taken, a part that can't be ma
 names that must fit, a full FAT32 part being RIFF under 4 GiB), `CardFilesTest` for what a card
 holds (the mount table's lines, sdfat's `fs=`, the try's read-back, refusals and restore, the
 memory's order and key, a refuted yes), `WriteQueueTest` for the encoder's thread (order, a
-stalled disk not holding up the hand-over, a full queue, a failure told),
+stalled disk not holding up the hand-over, a full queue, a failure told, a wait for the end
+that outlasts an interrupt, since the waiter then finishes the file),
 `RecordingFilesTest` for the recordings
 list, the rename rules (a take's parts with it) and a WAV's length (finished, cut off, claiming
 more than is there, RF64, a `ds64` size that can't be, a size left unknown past 4 GiB; the

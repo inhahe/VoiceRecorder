@@ -23,6 +23,26 @@ class WriteQueueTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun anInterruptedWaitStillWaitsForTheWritingToEnd() {
+        // Whoever waits goes on to finish or close the file: not while a job still writes it.
+        val q = WriteQueue("test", maxQueuedBytes = 1_000)
+        val stall = CountDownLatch(1)
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        q.submit(100) { stall.await(); done.set(true) }
+        q.finish()
+        val waiter = Thread.currentThread()
+        kotlin.concurrent.thread(isDaemon = true) {
+            Thread.sleep(200)
+            waiter.interrupt()
+            Thread.sleep(200)
+            stall.countDown()
+        }
+        q.await()
+        assertTrue("the job had ended", done.get())
+        assertTrue("the interrupt kept for the caller", Thread.interrupted())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun aStalledDiskDoesNotHoldUpWhoeverHandsOverTheBytes() {
         val q = WriteQueue("test", maxQueuedBytes = 1_000)
         // The disk stalls (a slow card, a push to it) until let go: by itself after a while, should

@@ -53,10 +53,22 @@ internal class WriteQueue(name: String, private val maxQueuedBytes: Long) {
         lock.notifyAll()
     }
 
-    /** Waits for the thread to end, after [finish]; then throws what failed, if a job did. */
+    /**
+     * Waits for the thread to end, after [finish]; then throws what failed, if a job did. An
+     * interrupt doesn't cut the wait short, since the caller goes on to touch the file the jobs
+     * write (to finish or close it): it is kept, for the caller to see once the thread has ended.
+     */
     fun await() {
         synchronized(lock) { check(finished) { "waiting for a queue that wasn't finished" } }
-        thread.join()
+        var interrupted = false
+        while (thread.isAlive) {
+            try {
+                thread.join()
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
         rethrow()
     }
 

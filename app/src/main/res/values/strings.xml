@@ -159,8 +159,8 @@
     <string name="card_found_fat32">Holds no file of 4 GB, as a take found: a WAV take goes on in a new file every 4 GB. Tap to forget.</string>
     <string name="card_refused">Android mounts it as %1$s, but a take was refused a file of 4 GB: a WAV take goes on in a new file every 4 GB. Tap to forget.</string>
     <string name="card_unknown">Not known yet: the first WAV take to reach 4 GB finds out, and it is remembered</string>
-    <string name="card_unknown_unkept">Not known yet: each WAV take that reaches 4 GB finds out (the card has no serial to remember it by)</string>
-    <string name="card_nothing_to_forget">Nothing is remembered about this card</string>
+    <string name="card_unknown_unkept">Not known yet: each WAV take that reaches 4 GB finds out, since nothing tells this card apart to remember it by</string>
+    <string name="card_nothing_to_forget">Nothing to forget: no take\'s finding is in use for this folder</string>
     <string name="card_forget_title">Forget this card?</string>
     <string name="card_forget_message">What a take found about whether it holds files of 4 GB is forgotten: the next WAV take to reach 4 GB finds out again.</string>
     <string name="card_forget">Forget</string>
